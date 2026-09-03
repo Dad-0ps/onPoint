@@ -1,0 +1,47 @@
+package main
+
+import (
+	"os"
+	"strconv"
+
+	"github.com/joho/godotenv"
+)
+
+type Config struct {
+	DiscordToken       string
+	DefaultClan        string
+	TrackerClans       int
+	TrackerIntervalSec int
+}
+
+func LoadConfig() (*Config, error) {
+	godotenv.Load()
+
+	cfg := &Config{
+		DiscordToken:       os.Getenv("DISCORD_TOKEN"),
+		DefaultClan:        envOrDefault("DEFAULT_CLAN", "0fcl"),
+		TrackerClans:       envInt("TRACKER_CLANS", 50),
+		TrackerIntervalSec: envInt("TRACKER_INTERVAL_SECONDS", 180),
+	}
+
+	return cfg, nil
+}
+
+func envOrDefault(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return fallback
+	}
+	return n
+}
