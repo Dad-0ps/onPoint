@@ -81,9 +81,7 @@ func GenerateReportImage(
 	dc.Fill()
 
 	// Load a font — gg uses Go's built-in font if none loaded
-	if err := dc.LoadFontFace("/System/Library/Fonts/SFCompact.ttf", 14); err != nil {
-		dc.LoadFontFace("/System/Library/Fonts/Helvetica.ttc", 14)
-	}
+	setFontSize(dc, 14)
 
 	// Clan name header
 	dc.SetColor(accentPink)
@@ -400,8 +398,17 @@ func drawStatLabel(dc *gg.Context, x, y float64, label, value string, valueColor
 }
 
 func setFontSize(dc *gg.Context, size float64) {
-	if err := dc.LoadFontFace("/System/Library/Fonts/SFCompact.ttf", size); err != nil {
-		dc.LoadFontFace("/System/Library/Fonts/Helvetica.ttc", size)
+	fonts := []string{
+		"/System/Library/Fonts/SFCompact.ttf",
+		"/System/Library/Fonts/Helvetica.ttc",
+		"C:\\Windows\\Fonts\\segoeui.ttf",
+		"C:\\Windows\\Fonts\\arial.ttf",
+		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+	}
+	for _, f := range fonts {
+		if err := dc.LoadFontFace(f, size); err == nil {
+			return
+		}
 	}
 }
 
