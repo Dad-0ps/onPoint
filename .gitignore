@@ -1,3 +1,8 @@
 .env
 notbangbot
-notbangbot.db
+/seednames
+*.db
+*.db-wal
+*.db-shm
+*.db-info
+.turso-data/

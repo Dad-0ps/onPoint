@@ -12,6 +12,7 @@ type Config struct {
 	DefaultClan        string
 	TrackerClans       int
 	TrackerIntervalSec int
+	DBPath             string
 }
 
 func LoadConfig() (*Config, error) {
@@ -22,6 +23,7 @@ func LoadConfig() (*Config, error) {
 		DefaultClan:        envOrDefault("DEFAULT_CLAN", "0fcl"),
 		TrackerClans:       envInt("TRACKER_CLANS", 50),
 		TrackerIntervalSec: envInt("TRACKER_INTERVAL_SECONDS", 180),
+		DBPath:             envOrDefault("DB_PATH", "onpoint.db"),
 	}
 
 	return cfg, nil

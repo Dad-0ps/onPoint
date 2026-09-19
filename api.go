@@ -1,9 +1,13 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"image"
+	_ "image/png"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -11,8 +15,9 @@ import (
 )
 
 const (
-	ps99Base  = "https://ps99.biggamesapi.io"
-	robloxAPI = "https://users.roblox.com/v1/users"
+	ps99Base       = "https://ps99.biggamesapi.io"
+	robloxAPI      = "https://users.roblox.com/v1/users"
+	robloxAvatarAPI = "https://thumbnails.roblox.com/v1/users/avatar-headshot"
 )
 
 var httpClient = &http.Client{Timeout: 15 * time.Second}
@@ -26,6 +31,7 @@ type APIResponse[T any] struct {
 type ClanData struct {
 	Name           string                  `json:"Name"`
 	Icon           string                  `json:"Icon"`
+	Owner          int64                   `json:"Owner"`
 	Members        []ClanMember            `json:"Members"`
 	MemberCapacity int                     `json:"MemberCapacity"`
 	CountryCode    string                  `json:"CountryCode"`
@@ -33,6 +39,27 @@ type ClanData struct {
 	GoldMedals     int                     `json:"GoldMedals"`
 	SilverMedals   int                     `json:"SilverMedals"`
 	BronzeMedals   int                     `json:"BronzeMedals"`
+}
+
+// AllMemberIDs returns all member user IDs including the owner.
+func (c *ClanData) AllMemberIDs() []int64 {
+	ids := make([]int64, 0, len(c.Members)+1)
+	if c.Owner != 0 {
+		ids = append(ids, c.Owner)
+	}
+	for _, m := range c.Members {
+		ids = append(ids, m.UserID)
+	}
+	return ids
+}
+
+// TotalMembers returns the total member count including the owner.
+func (c *ClanData) TotalMembers() int {
+	n := len(c.Members)
+	if c.Owner != 0 {
+		n++
+	}
+	return n
 }
 
 type ClanBattle struct {
@@ -206,4 +233,83 @@ func ResolveDisplayNames(userIDs []int64) (map[int64]string, error) {
 
 	wg.Wait()
 	return result, firstErr
+}
+
+// FetchAvatarHeadshot fetches a Roblox user's avatar headshot as a PNG image.
+func FetchAvatarHeadshot(userID int64) (image.Image, error) {
+	url := fmt.Sprintf("%s?userIds=%d&size=150x150&format=Png&isCircular=false", robloxAvatarAPI, userID)
+	resp, err := httpClient.Get(url)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+
+	var result struct {
+		Data []struct {
+			ImageURL string `json:"imageUrl"`
+			State    string `json:"state"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, err
+	}
+
+	if len(result.Data) == 0 || result.Data[0].ImageURL == "" {
+		return nil, fmt.Errorf("no avatar for user %d", userID)
+	}
+
+	imgResp, err := httpClient.Get(result.Data[0].ImageURL)
+	if err != nil {
+		return nil, err
+	}
+	defer imgResp.Body.Close()
+
+	img, _, err := image.Decode(imgResp.Body)
+	return img, err
+}
+
+// CachedResolveDisplayNames checks the DB cache first, fetches missing names
+// from the Roblox API, and stores any new results back to the cache.
+func CachedResolveDisplayNames(db *sql.DB, userIDs []int64) map[int64]string {
+	if len(userIDs) == 0 {
+		return make(map[int64]string)
+	}
+
+	cached, err := GetCachedNames(db, userIDs)
+	if err != nil {
+		log.Printf("[api] cache read: %v", err)
+		cached = make(map[int64]string)
+	}
+
+	var missing []int64
+	for _, id := range userIDs {
+		if _, ok := cached[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+
+	if len(missing) == 0 {
+		return cached
+	}
+
+	fresh, err := ResolveDisplayNames(missing)
+	if err != nil {
+		log.Printf("[api] resolve %d names: %v", len(missing), err)
+	}
+
+	if len(fresh) > 0 {
+		for id, name := range fresh {
+			cached[id] = name
+		}
+		if err := SetCachedNames(db, fresh); err != nil {
+			log.Printf("[api] cache write: %v", err)
+		}
+	}
+
+	return cached
 }

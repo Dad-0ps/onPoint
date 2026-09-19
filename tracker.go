@@ -2,47 +2,20 @@ package main
 
 import (
 	"database/sql"
-	"fmt"
 	"log"
 	"sync"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 type Tracker struct {
-	db       *sql.DB
-	mu       sync.RWMutex
-	cfg      *Config
-	stopCh   chan struct{}
+	db     *sql.DB
+	mu     sync.RWMutex
+	cfg    *Config
+	stopCh chan struct{}
 }
 
-type PlayerPPM struct {
-	UserID int64
-	PPM    float64
-}
-
-func NewTracker(cfg *Config) (*Tracker, error) {
-	db, err := sql.Open("sqlite", "notbangbot.db")
-	if err != nil {
-		return nil, fmt.Errorf("open db: %w", err)
-	}
-
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS snapshots (
-			clan       TEXT NOT NULL,
-			user_id    INTEGER NOT NULL,
-			points     INTEGER NOT NULL,
-			ts         INTEGER NOT NULL
-		);
-		CREATE INDEX IF NOT EXISTS idx_snapshots_clan_user ON snapshots(clan, user_id);
-		CREATE INDEX IF NOT EXISTS idx_snapshots_ts ON snapshots(ts);
-	`)
-	if err != nil {
-		return nil, fmt.Errorf("create tables: %w", err)
-	}
-
-	return &Tracker{db: db, cfg: cfg, stopCh: make(chan struct{})}, nil
+func NewTracker(db *sql.DB, cfg *Config) *Tracker {
+	return &Tracker{db: db, cfg: cfg, stopCh: make(chan struct{})}
 }
 
 func (t *Tracker) Start() {
@@ -51,7 +24,6 @@ func (t *Tracker) Start() {
 
 func (t *Tracker) Stop() {
 	close(t.stopCh)
-	t.db.Close()
 }
 
 func (t *Tracker) loop() {
@@ -86,10 +58,23 @@ func (t *Tracker) poll() {
 	now := time.Now().Unix()
 	battleID := activeBattle.ConfigName
 
+	// Build set of clan names to poll: top N from leaderboard + all tracked clans
+	pollSet := make(map[string]bool, len(clans))
 	for _, clan := range clans {
-		clanData, err := FetchClan(clan.Name)
+		pollSet[clan.Name] = true
+	}
+
+	configs, err := GetClanConfigs(t.db)
+	if err == nil {
+		for _, cfg := range configs {
+			pollSet[cfg.ClanName] = true
+		}
+	}
+
+	for clanName := range pollSet {
+		clanData, err := FetchClan(clanName)
 		if err != nil {
-			log.Printf("[tracker] fetch clan %s: %v", clan.Name, err)
+			log.Printf("[tracker] fetch clan %s: %v", clanName, err)
 			continue
 		}
 
@@ -99,30 +84,12 @@ func (t *Tracker) poll() {
 		}
 
 		t.mu.Lock()
-		tx, err := t.db.Begin()
-		if err != nil {
-			t.mu.Unlock()
-			log.Printf("[tracker] begin tx: %v", err)
-			continue
-		}
-
-		stmt, err := tx.Prepare("INSERT INTO snapshots (clan, user_id, points, ts) VALUES (?, ?, ?, ?)")
-		if err != nil {
-			tx.Rollback()
-			t.mu.Unlock()
-			log.Printf("[tracker] prepare: %v", err)
-			continue
-		}
-
 		for _, contrib := range battle.PointContributions {
-			stmt.Exec(clan.Name, contrib.UserID, contrib.Points, now)
+			t.db.Exec("INSERT INTO snapshots (clan, user_id, points, ts) VALUES (?, ?, ?, ?)",
+				clanName, contrib.UserID, contrib.Points, now)
 		}
-
-		stmt.Close()
-		tx.Commit()
 		t.mu.Unlock()
 
-		// Small delay between clan fetches to stay under rate limits
 		time.Sleep(200 * time.Millisecond)
 	}
 
@@ -132,7 +99,7 @@ func (t *Tracker) poll() {
 	t.db.Exec("DELETE FROM snapshots WHERE ts < ?", cutoff)
 	t.mu.Unlock()
 
-	log.Printf("[tracker] poll complete, tracked %d clans", len(clans))
+	log.Printf("[tracker] poll complete, tracked %d clans", len(pollSet))
 }
 
 func (t *Tracker) GetPPM(clanName string) map[int64]float64 {
@@ -143,8 +110,8 @@ func (t *Tracker) GetPPM(clanName string) map[int64]float64 {
 
 	rows, err := t.db.Query(`
 		SELECT user_id,
-			   MAX(points) - MIN(points) as point_diff,
-			   MAX(ts) - MIN(ts) as time_diff
+		       MAX(points) - MIN(points) as point_diff,
+		       MAX(ts) - MIN(ts) as time_diff
 		FROM snapshots
 		WHERE LOWER(clan) = LOWER(?)
 		GROUP BY user_id
@@ -168,5 +135,36 @@ func (t *Tracker) GetPPM(clanName string) map[int64]float64 {
 		}
 	}
 
+	return result
+}
+
+// GetPointsGained returns points gained per user since the given timestamp.
+func (t *Tracker) GetPointsGained(clanName string, sinceSec int64) map[int64]int64 {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	result := make(map[int64]int64)
+	since := time.Now().Unix() - sinceSec
+
+	rows, err := t.db.Query(`
+		SELECT user_id,
+		       MAX(points) - MIN(points) as gained
+		FROM snapshots
+		WHERE LOWER(clan) = LOWER(?) AND ts >= ?
+		GROUP BY user_id
+	`, clanName, since)
+	if err != nil {
+		return result
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var userID int64
+		var gained int64
+		if err := rows.Scan(&userID, &gained); err != nil {
+			continue
+		}
+		result[userID] = gained
+	}
 	return result
 }

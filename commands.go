@@ -1,8 +1,8 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 
@@ -13,10 +13,11 @@ type Bot struct {
 	session *discordgo.Session
 	cfg     *Config
 	tracker *Tracker
+	db      *sql.DB
 }
 
-func NewBot(s *discordgo.Session, cfg *Config, tracker *Tracker) *Bot {
-	b := &Bot{session: s, cfg: cfg, tracker: tracker}
+func NewBot(s *discordgo.Session, cfg *Config, tracker *Tracker, db *sql.DB) *Bot {
+	b := &Bot{session: s, cfg: cfg, tracker: tracker, db: db}
 	s.AddHandler(b.onMessage)
 	return b
 }
@@ -176,8 +177,8 @@ func (b *Bot) buildMemberRows(clan *ClanData, clanName string) ([]MemberRow, err
 	}
 
 	allIDs := make(map[int64]bool)
-	for _, member := range clan.Members {
-		allIDs[member.UserID] = true
+	for _, id := range clan.AllMemberIDs() {
+		allIDs[id] = true
 	}
 	for id := range contribMap {
 		allIDs[id] = true
@@ -188,10 +189,7 @@ func (b *Bot) buildMemberRows(clan *ClanData, clanName string) ([]MemberRow, err
 		idSlice = append(idSlice, id)
 	}
 
-	names, err := ResolveDisplayNames(idSlice)
-	if err != nil {
-		log.Printf("[commands] name resolution partial failure: %v", err)
-	}
+	names := CachedResolveDisplayNames(b.db, idSlice)
 
 	ppmData := b.tracker.GetPPM(clanName)
 

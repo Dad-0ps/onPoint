@@ -21,10 +21,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	tracker, err := NewTracker(cfg)
+	db, err := OpenDB(cfg)
 	if err != nil {
-		log.Fatalf("tracker: %v", err)
+		log.Fatalf("database: %v", err)
 	}
+	defer db.Close()
+
+	tracker := NewTracker(db, cfg)
 
 	dg, err := discordgo.New("Bot " + cfg.DiscordToken)
 	if err != nil {
@@ -33,7 +36,8 @@ func main() {
 
 	dg.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentsDirectMessages | discordgo.IntentsMessageContent
 
-	NewBot(dg, cfg, tracker)
+	NewBot(dg, cfg, tracker, db)
+	RegisterSlashCommands(dg, db)
 
 	if err := dg.Open(); err != nil {
 		log.Fatalf("discord open: %v", err)
@@ -42,6 +46,10 @@ func main() {
 
 	tracker.Start()
 	defer tracker.Stop()
+
+	reporter := NewReporter(dg, db, tracker, cfg)
+	reporter.Start()
+	defer reporter.Stop()
 
 	log.Printf("notbangbot is running. Default clan: %s, tracking top %d clans every %ds",
 		cfg.DefaultClan, cfg.TrackerClans, cfg.TrackerIntervalSec)
