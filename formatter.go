@@ -196,6 +196,7 @@ func FormatHelp(compact bool, defaultClan string) string {
 		"%sclans [rng] Clan leaderboard\n"+
 		"%sbattle [cl] Member points\n"+
 		"%smovers [cl] Members by PPM\n"+
+		"%sleague [tm] League top 20/team\n"+
 		"%shelp        This help\n"+
 		"\n"+
 		"!help for full command list\n"+
@@ -203,6 +204,6 @@ func FormatHelp(compact bool, defaultClan string) string {
 		"RANGE: %sclans 10, %sclans 11-20\n"+
 		"```",
 		prefix, defaultClan,
-		prefix, prefix, prefix, prefix,
+		prefix, prefix, prefix, prefix, prefix,
 		prefix, prefix)
 }

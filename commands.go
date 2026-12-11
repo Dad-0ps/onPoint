@@ -61,6 +61,8 @@ func (b *Bot) onMessage(s *discordgo.Session, m *discordgo.MessageCreate) {
 		b.handleClans(s, m, args, compact)
 	case "us":
 		b.handleBattle(s, m, b.cfg.DefaultClan, compact)
+	case "league":
+		b.handleLeague(s, m, args, compact)
 	case "help":
 		b.handleHelp(s, m, compact)
 	}

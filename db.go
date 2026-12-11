@@ -53,6 +53,8 @@ func migrate(db *sql.DB) error {
 			user_id     INTEGER NOT NULL,
 			PRIMARY KEY (clan_name, user_id)
 		)`,
+		`ALTER TABLE clan_members ADD COLUMN last_score INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE clan_members ADD COLUMN first_seen INTEGER NOT NULL DEFAULT 0`,
 
 		`CREATE TABLE IF NOT EXISTS player_names (
 			user_id      INTEGER PRIMARY KEY,
@@ -202,32 +204,41 @@ func GetStoredMembers(db *sql.DB, clanName string) (map[int64]bool, error) {
 	return members, nil
 }
 
-// SetStoredMembers replaces the stored member list for a clan.
+// SetStoredMembers replaces the stored member list for a clan, keeping the
+// last seen Score and first-seen time of members who are still present.
 func SetStoredMembers(db *sql.DB, clanName string, memberIDs []int64) error {
+	stored, err := GetStoredMembers(db, clanName)
+	if err != nil {
+		return err
+	}
+
+	keep := make(map[int64]bool, len(memberIDs))
+	for _, id := range memberIDs {
+		keep[id] = true
+	}
+
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
-
-	if _, err := tx.Exec("DELETE FROM clan_members WHERE clan_name = ?", clanName); err != nil {
-		tx.Rollback()
-		return err
-	}
-
-	stmt, err := tx.Prepare("INSERT INTO clan_members (clan_name, user_id) VALUES (?, ?)")
-	if err != nil {
-		tx.Rollback()
-		return err
-	}
-
-	for _, id := range memberIDs {
-		if _, err := stmt.Exec(clanName, id); err != nil {
-			stmt.Close()
-			tx.Rollback()
+	defer tx.Rollback()
+	for id := range stored {
+		if keep[id] {
+			continue
+		}
+		if _, err := tx.Exec("DELETE FROM clan_members WHERE clan_name = ? AND user_id = ?", clanName, id); err != nil {
 			return err
 		}
 	}
-	stmt.Close()
+
+	now := time.Now().Unix()
+	for _, id := range memberIDs {
+		if _, err := tx.Exec(
+			"INSERT OR IGNORE INTO clan_members (clan_name, user_id, last_score, first_seen) VALUES (?, ?, 0, ?)",
+			clanName, id, now); err != nil {
+			return err
+		}
+	}
 
 	return tx.Commit()
 }
