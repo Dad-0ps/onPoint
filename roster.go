@@ -29,15 +29,22 @@ type RosterEventKind int
 const (
 	Joined RosterEventKind = iota
 	Left
+	Cycled
 )
 
 // RosterEvent is a change the Roster detected between two evaluations.
-// Score is the member's current Score for a join, and their last seen Score
-// (the Score they gave up) for a leave.
+//
+//   - Joined: UserID joined with Score.
+//   - Left: UserID left, giving up Score (their last seen Score).
+//   - Cycled: in Slot, CycledOut left giving up Score, and UserID joined.
+//
+// Slot is also set on a join or leave by a registered Slot Partner.
 type RosterEvent struct {
-	Kind   RosterEventKind
-	UserID int64
-	Score  int64
+	Kind      RosterEventKind
+	UserID    int64
+	Score     int64
+	Slot      string
+	CycledOut int64
 }
 
 type storedMember struct {
@@ -47,8 +54,9 @@ type storedMember struct {
 
 // Evaluate compares a clan's current members against the stored state,
 // stores the new state, and returns the events since the last evaluation.
+// battleID is the active Battle, under which any Cycles are recorded.
 // The first evaluation of a clan only seeds state and returns no events.
-func (r *Roster) Evaluate(clan string, members []MemberScore, now time.Time) ([]RosterEvent, error) {
+func (r *Roster) Evaluate(clan, battleID string, members []MemberScore, now time.Time) ([]RosterEvent, error) {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return nil, err
@@ -61,8 +69,9 @@ func (r *Roster) Evaluate(clan string, members []MemberScore, now time.Time) ([]
 	}
 	firstSighting := len(stored) == 0
 
-	var joined, left []RosterEvent
+	var events []RosterEvent
 	if !firstSighting {
+		var joined, left []RosterEvent
 		current := make(map[int64]bool, len(members))
 		for _, m := range members {
 			current[m.UserID] = true
@@ -75,10 +84,13 @@ func (r *Roster) Evaluate(clan string, members []MemberScore, now time.Time) ([]
 				left = append(left, RosterEvent{Kind: Left, UserID: id, Score: m.score})
 			}
 		}
+		sortByUser(joined)
+		sortByUser(left)
+		events, err = matchCycles(tx, clan, battleID, members, stored, joined, left, now.Unix())
+		if err != nil {
+			return nil, err
+		}
 	}
-	sortByUser(joined)
-	sortByUser(left)
-	events := append(joined, left...)
 
 	if err := saveMembers(tx, clan, members, stored, now.Unix()); err != nil {
 		return nil, err

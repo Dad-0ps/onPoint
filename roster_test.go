@@ -23,9 +23,11 @@ func newTestRoster(t *testing.T) *Roster {
 
 var battleStart = time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
 
+const testBattle = "HatchBattle"
+
 func evaluate(t *testing.T, r *Roster, at time.Time, members ...MemberScore) []RosterEvent {
 	t.Helper()
-	events, err := r.Evaluate("0fcl", members, at)
+	events, err := r.Evaluate("0fcl", testBattle, members, at)
 	if err != nil {
 		t.Fatalf("evaluate: %v", err)
 	}
@@ -132,7 +134,7 @@ func TestClansAreEvaluatedIndependently(t *testing.T) {
 	r := newTestRoster(t)
 	evaluate(t, r, battleStart, MemberScore{UserID: 1, Score: 100})
 
-	events, err := r.Evaluate("other", []MemberScore{{UserID: 9, Score: 0}}, battleStart.Add(time.Minute))
+	events, err := r.Evaluate("other", testBattle, []MemberScore{{UserID: 9, Score: 0}}, battleStart.Add(time.Minute))
 	if err != nil {
 		t.Fatalf("evaluate: %v", err)
 	}

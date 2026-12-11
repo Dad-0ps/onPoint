@@ -71,6 +71,20 @@ func migrate(db *sql.DB) error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_slot_partners_slot ON slot_partners(slot_id)`,
 
+		`CREATE TABLE IF NOT EXISTS cycles (
+			cycle_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+			clan_name       TEXT NOT NULL,
+			battle_id       TEXT NOT NULL,
+			slot_id         INTEGER NOT NULL,
+			slot_label      TEXT NOT NULL,
+			left_user_id    INTEGER NOT NULL,
+			score_given_up  INTEGER NOT NULL,
+			left_at         INTEGER NOT NULL,
+			joined_user_id  INTEGER,
+			joined_at       INTEGER
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_cycles_clan_battle ON cycles(clan_name, battle_id)`,
+
 		`CREATE TABLE IF NOT EXISTS player_names (
 			user_id      INTEGER PRIMARY KEY,
 			display_name TEXT NOT NULL,

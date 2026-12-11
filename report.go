@@ -271,22 +271,7 @@ func GenerateMemberChangeImage(
 	dc.SetColor(color.RGBA{20, 20, 28, 255})
 	dc.Clear()
 
-	// Top accent bar (rainbow gradient approximation)
-	barColors := []color.RGBA{
-		{255, 80, 80, 255},
-		{255, 160, 50, 255},
-		{255, 220, 50, 255},
-		{80, 220, 120, 255},
-		{80, 180, 255, 255},
-		{180, 100, 255, 255},
-		{255, 100, 180, 255},
-	}
-	segW := float64(imgWidth) / float64(len(barColors))
-	for i, c := range barColors {
-		dc.SetColor(c)
-		dc.DrawRectangle(float64(i)*segW, 0, segW+1, 4)
-		dc.Fill()
-	}
+	drawAccentBar(dc, imgWidth)
 
 	// Labels and colors based on join/leave
 	var labelText, actionText string
@@ -335,41 +320,140 @@ func GenerateMemberChangeImage(
 	dc.DrawString(fmt.Sprintf("%s %s [%s].", nameStr, verb, strings.ToUpper(clanName)), 30, 155)
 
 	// Avatar on the right with a colorful ring
-	if avatar != nil {
-		avatarSize := 120
-		avatarX := imgWidth - 30 - avatarSize
-		avatarY := (imgHeight - avatarSize) / 2
-
-		// Draw a colorful ring around the avatar
-		cx := float64(avatarX) + float64(avatarSize)/2
-		cy := float64(avatarY) + float64(avatarSize)/2
-		ringR := float64(avatarSize)/2 + 4
-
-		ringColors := []color.RGBA{
-			{255, 80, 100, 255},
-			{255, 180, 50, 255},
-			{80, 220, 120, 255},
-			{80, 200, 255, 255},
-			{200, 100, 255, 255},
-		}
-		segments := len(ringColors)
-		for seg := range segments {
-			dc.SetColor(ringColors[seg])
-			startAngle := float64(seg) * 2 * math.Pi / float64(segments)
-			endAngle := float64(seg+1) * 2 * math.Pi / float64(segments)
-			dc.DrawArc(cx, cy, ringR, startAngle, endAngle)
-			dc.SetLineWidth(3)
-			dc.Stroke()
-		}
-
-		// Clip and draw avatar as circle
-		dc.DrawCircle(cx, cy, float64(avatarSize)/2)
-		dc.Clip()
-		dc.DrawImageAnchored(avatar, int(cx), int(cy), 0.5, 0.5)
-		dc.ResetClip()
-	}
+	const avatarSize = 120
+	drawRingedAvatar(dc, avatar, float64(imgWidth-30-avatarSize/2), float64(imgHeight)/2, avatarSize)
 
 	return dc.Image(), nil
+}
+
+// GenerateCycleImage creates the combined card for a Cycle: in the Slot,
+// one partner cycled out giving up their Score and another cycled in.
+func GenerateCycleImage(
+	slotLabel string,
+	outName string,
+	scoreGivenUp int64,
+	inName string,
+	memberCount int,
+	memberCapacity int,
+	outAvatar image.Image,
+	inAvatar image.Image,
+) (image.Image, error) {
+	const (
+		imgWidth   = 700
+		imgHeight  = 200
+		avatarSize = 90
+	)
+
+	dc := gg.NewContext(imgWidth, imgHeight)
+	dc.SetColor(color.RGBA{20, 20, 28, 255})
+	dc.Clear()
+	drawAccentBar(dc, imgWidth)
+
+	setFontSize(dc, 12)
+	dc.SetColor(accentCyan)
+	dc.DrawString("S L O T   C Y C L E D", 30, 35)
+
+	setFontSize(dc, 34)
+	dc.SetColor(textWhite)
+	dc.DrawString(truncate(slotLabel, 22), 30, 75)
+
+	setFontSize(dc, 18)
+	dc.SetColor(textWhite)
+	dc.DrawString(fmt.Sprintf("%d/%d", memberCount, memberCapacity), 30, 108)
+	setFontSize(dc, 14)
+	dc.SetColor(textGray)
+	dc.DrawString("Members", 90, 108)
+
+	setFontSize(dc, 14)
+	dc.SetColor(accentPink)
+	dc.DrawString(fmt.Sprintf("OUT  %s, gave up %s", truncate(outName, 24), formatScore(scoreGivenUp)), 30, 145)
+	dc.SetColor(accentGreen)
+	dc.DrawString(fmt.Sprintf("IN   %s", truncate(inName, 30)), 30, 172)
+
+	// Outgoing and incoming avatars on the right, with an arrow between.
+	outX := float64(imgWidth - 30 - avatarSize - 50 - avatarSize/2)
+	inX := float64(imgWidth - 30 - avatarSize/2)
+	cy := float64(imgHeight) / 2
+	drawRingedAvatar(dc, resizeSquare(outAvatar, avatarSize), outX, cy, avatarSize)
+	drawRingedAvatar(dc, resizeSquare(inAvatar, avatarSize), inX, cy, avatarSize)
+	setFontSize(dc, 28)
+	dc.SetColor(textGray)
+	dc.DrawStringAnchored("→", (outX+inX)/2, cy, 0.5, 0.5)
+
+	return dc.Image(), nil
+}
+
+// drawAccentBar draws the rainbow bar across the top of a card.
+func drawAccentBar(dc *gg.Context, width int) {
+	barColors := []color.RGBA{
+		{255, 80, 80, 255},
+		{255, 160, 50, 255},
+		{255, 220, 50, 255},
+		{80, 220, 120, 255},
+		{80, 180, 255, 255},
+		{180, 100, 255, 255},
+		{255, 100, 180, 255},
+	}
+	segW := float64(width) / float64(len(barColors))
+	for i, c := range barColors {
+		dc.SetColor(c)
+		dc.DrawRectangle(float64(i)*segW, 0, segW+1, 4)
+		dc.Fill()
+	}
+}
+
+// drawRingedAvatar draws a circular avatar centred at (cx, cy) with a
+// colorful ring. A nil avatar draws nothing.
+func drawRingedAvatar(dc *gg.Context, avatar image.Image, cx, cy float64, size int) {
+	if avatar == nil {
+		return
+	}
+	ringR := float64(size)/2 + 4
+	ringColors := []color.RGBA{
+		{255, 80, 100, 255},
+		{255, 180, 50, 255},
+		{80, 220, 120, 255},
+		{80, 200, 255, 255},
+		{200, 100, 255, 255},
+	}
+	segments := len(ringColors)
+	for seg := range segments {
+		dc.SetColor(ringColors[seg])
+		startAngle := float64(seg) * 2 * math.Pi / float64(segments)
+		endAngle := float64(seg+1) * 2 * math.Pi / float64(segments)
+		dc.DrawArc(cx, cy, ringR, startAngle, endAngle)
+		dc.SetLineWidth(3)
+		dc.Stroke()
+	}
+
+	dc.DrawCircle(cx, cy, float64(size)/2)
+	dc.Clip()
+	dc.DrawImageAnchored(avatar, int(cx), int(cy), 0.5, 0.5)
+	dc.ResetClip()
+}
+
+// resizeSquare scales an image to size×size with nearest-neighbour sampling.
+// A nil image stays nil.
+func resizeSquare(src image.Image, size int) image.Image {
+	if src == nil {
+		return nil
+	}
+	b := src.Bounds()
+	dst := image.NewRGBA(image.Rect(0, 0, size, size))
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			dst.Set(x, y, src.At(b.Min.X+x*b.Dx()/size, b.Min.Y+y*b.Dy()/size))
+		}
+	}
+	return dst
+}
+
+// formatScore shows a Score compactly: 1.2M, 850.0K, or the plain number.
+func formatScore(n int64) string {
+	if n < 1_000 {
+		return formatNumber(n)
+	}
+	return formatCompactPoints(n)
 }
 
 func drawStatBox(dc *gg.Context, x, y float64, label, value string, valueColor color.RGBA) {
