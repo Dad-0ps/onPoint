@@ -22,6 +22,10 @@ Discord bot for tracking Pet Simulator 99 clan battle points per member.
 - **`/track pause <clan>`** — Pause battle reports and rank alerts (member tracking continues).
 - **`/track resume <clan>`** — Resume battle reports and rank alerts.
 - **`/track list`** — Show all tracked clans, their settings, and active/paused status.
+- **`/slot add|partner-add|partner-remove|rename|remove`** — Register and edit Slots and their Slot Partners (Manage Server only).
+- **`/slot candidates <clan> <n>`** — Set how many Cycle Candidates the clan flags from day 3 of a Battle (1–100, default 10).
+- **`/slot sheet <clan> <url>`** — Link a Roster Sheet (see below).
+- **`/slot list <clan>`** — Show every Slot with its Holder, Score, Time Held and Cycle Candidates, plus the Roster Sheet link. Only you see the reply.
 
 ## Setup
 
@@ -29,19 +33,12 @@ Discord bot for tracking Pet Simulator 99 clan battle points per member.
    - Enable the **Message Content** privileged intent under Bot settings
    - Under OAuth2, enable `bot` and `applications.commands` scopes
    - Grant `Send Messages`, `Attach Files`, and `Read Message History` permissions
-2. Create a Turso database:
-   ```bash
-   turso db create notbangbot
-   ```
-   Or import an existing SQLite file:
-   ```bash
-   turso db create notbangbot --from-file notbangbot.db
-   ```
-3. Copy `.env.example` to `.env` and fill in values:
+2. Copy `.env.example` to `.env` and fill in values:
    ```
    cp .env.example .env
    ```
-4. Build and run:
+   The database is a local SQLite file, created on first run at `DB_PATH` (default `onpoint.db`). No database server is needed.
+3. Build and run:
    ```
    go build && ./notbangbot
    ```
@@ -54,8 +51,7 @@ Discord bot for tracking Pet Simulator 99 clan battle points per member.
 | `DEFAULT_CLAN` | `0fcl` | Clan used by `!us` and when no clan argument given |
 | `TRACKER_CLANS` | `50` | Number of top clans to poll for PPM tracking |
 | `TRACKER_INTERVAL_SECONDS` | `180` | Seconds between PPM tracking polls |
-| `TURSO_URL` | (required) | Turso database URL |
-| `TURSO_AUTH_TOKEN` | (required) | Turso auth token |
+| `DB_PATH` | `onpoint.db` | Path to the local SQLite database file |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | (empty: off) | Google service account key for Roster Sheets: a path to the JSON key file, or the JSON itself |
 
 ## Roster Sheet
@@ -87,9 +83,9 @@ Keep the key file private: anyone with it can edit every sheet shared with the s
 ## How it works
 
 - Battle points come from the PS99 legacy API (`/api/clan/{name}`), looking up the active battle's `PointContributions`.
-- Display names are resolved via the Roblox Users API in batches and cached in Turso to reduce API calls.
-- PPM tracking runs in the background, polling the top N clans and storing snapshots in Turso.
-- Turso is accessed via direct HTTP connection — no local replica or sync overhead.
+- Display names are resolved via the Roblox Users API in batches and cached in SQLite to reduce API calls.
+- PPM tracking runs in the background, polling the top N clans and storing snapshots in SQLite.
+- Everything is stored in one local SQLite file (WAL mode). The schema is migrated automatically on start.
 - Report images are generated with [fogleman/gg](https://github.com/fogleman/gg) and posted as PNG attachments.
 - Messages are split into chunks of 25 members to stay under Discord's 2000-character limit.
 
@@ -98,4 +94,4 @@ Keep the key file private: anyone with it can edit every sheet shared with the s
 - [PS99 Public API](https://github.com/BIG-Games-LLC/ps99-public-api-docs) — clan data, battle info, clan leaderboard
 - [Roblox Users API](https://users.roblox.com/docs) — display name resolution
 - [Roblox Thumbnails API](https://thumbnails.roblox.com/docs) — avatar headshots for member notifications
-- [Turso](https://turso.tech) — managed SQLite for persistent storage
+- [Google Sheets API](https://developers.google.com/sheets/api) — Roster Sheets (optional)
