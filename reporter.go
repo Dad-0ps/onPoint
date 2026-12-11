@@ -15,6 +15,7 @@ type Reporter struct {
 	session *discordgo.Session
 	db      *sql.DB
 	tracker *Tracker
+	roster  *Roster
 	cfg     *Config
 	stopCh  chan struct{}
 }
@@ -24,6 +25,7 @@ func NewReporter(s *discordgo.Session, db *sql.DB, tracker *Tracker, cfg *Config
 		session: s,
 		db:      db,
 		tracker: tracker,
+		roster:  NewRoster(db),
 		cfg:     cfg,
 		stopCh:  make(chan struct{}),
 	}
@@ -71,9 +73,27 @@ func (r *Reporter) tick(lastReport map[string]time.Time) {
 
 	now := time.Now()
 
+	// Scores come from the active battle. If it is unknown (fetch failed or
+	// no battle running), members keep their last seen Score.
+	battleID := ""
+	activeBattle, err := FetchActiveBattle()
+	if err != nil {
+		log.Printf("[reporter] fetch active battle: %v", err)
+	} else if activeBattle != nil {
+		battleID = activeBattle.ConfigName
+	}
+
 	for _, cfg := range configs {
-		// Member changes checked every tick regardless of pause state
-		r.checkMemberChanges(cfg)
+		// One clan fetch per tick, shared by the roster and the report.
+		clan, err := FetchClan(cfg.ClanName)
+		if err != nil {
+			log.Printf("[reporter] fetch clan %s: %v", cfg.ClanName, err)
+		}
+
+		// Roster evaluated every tick regardless of pause state or member channel
+		if clan != nil {
+			r.evaluateRoster(cfg, clan, battleID)
+		}
 
 		if !cfg.ReportsEnabled {
 			continue
@@ -85,30 +105,21 @@ func (r *Reporter) tick(lastReport map[string]time.Time) {
 			continue
 		}
 
-		r.generateAndPostReport(cfg)
+		if clan != nil && battleID != "" {
+			r.generateAndPostReport(cfg, clan, battleID)
+		}
 		r.checkRankChange(cfg)
 		lastReport[cfg.ClanName] = now
 	}
 }
 
-func (r *Reporter) generateAndPostReport(cfg ClanConfig) {
-	activeBattle, err := FetchActiveBattle()
-	if err != nil || activeBattle == nil || activeBattle.ConfigName == "" {
-		return
-	}
-
-	clan, err := FetchClan(cfg.ClanName)
-	if err != nil {
-		log.Printf("[reporter] fetch clan %s: %v", cfg.ClanName, err)
-		return
-	}
-
+func (r *Reporter) generateAndPostReport(cfg ClanConfig, clan *ClanData, battleID string) {
 	// Get all user IDs (including owner)
 	allIDs := make(map[int64]bool)
 	for _, id := range clan.AllMemberIDs() {
 		allIDs[id] = true
 	}
-	if battle, ok := clan.Battles[activeBattle.ConfigName]; ok {
+	if battle, ok := clan.Battles[battleID]; ok {
 		for _, c := range battle.PointContributions {
 			allIDs[c.UserID] = true
 		}
@@ -123,7 +134,7 @@ func (r *Reporter) generateAndPostReport(cfg ClanConfig) {
 	// Get points gained in the period
 	pointsGained := r.tracker.GetPointsGained(cfg.ClanName, int64(cfg.ReportInterval*60))
 
-	members := buildReportMembers(clan, activeBattle.ConfigName, pointsGained, names)
+	members := buildReportMembers(clan, battleID, pointsGained, names)
 
 	// Find clan rank — search up to 500 clans to find tracked clans outside the top N
 	clanRank := 0
@@ -234,110 +245,94 @@ func (r *Reporter) checkRankChange(cfg ClanConfig) {
 	})
 }
 
-func (r *Reporter) checkMemberChanges(cfg ClanConfig) {
-	if cfg.MemberChannel == "" {
-		return
-	}
-
-	clan, err := FetchClan(cfg.ClanName)
+// evaluateRoster runs the clan through the Roster and posts the joined/left
+// cards for its events when the clan has a member channel.
+func (r *Reporter) evaluateRoster(cfg ClanConfig, clan *ClanData, battleID string) {
+	scores, err := r.currentScores(cfg.ClanName, clan, battleID)
 	if err != nil {
+		log.Printf("[reporter] read roster for %s: %v", cfg.ClanName, err)
 		return
 	}
 
-	currentIDSlice := clan.AllMemberIDs()
-	currentIDs := make(map[int64]bool, len(currentIDSlice))
-	for _, id := range currentIDSlice {
-		currentIDs[id] = true
-	}
-
-	storedIDs, err := GetStoredMembers(r.db, cfg.ClanName)
+	events, err := r.roster.Evaluate(cfg.ClanName, scores, time.Now())
 	if err != nil {
-		log.Printf("[reporter] get stored members for %s: %v", cfg.ClanName, err)
+		log.Printf("[reporter] evaluate roster for %s: %v", cfg.ClanName, err)
 		return
 	}
 
-	// First run — seed the stored members, no notifications
-	if len(storedIDs) == 0 {
-		if err := SetStoredMembers(r.db, cfg.ClanName, currentIDSlice); err != nil {
-			log.Printf("[reporter] seed members for %s: %v", cfg.ClanName, err)
-		}
+	if cfg.MemberChannel == "" || len(events) == 0 {
 		return
 	}
 
-	// Detect joins and leaves
-	var joined, left []int64
-	for id := range currentIDs {
-		if !storedIDs[id] {
-			joined = append(joined, id)
-		}
+	changedIDs := make([]int64, 0, len(events))
+	for _, ev := range events {
+		changedIDs = append(changedIDs, ev.UserID)
 	}
-	for id := range storedIDs {
-		if !currentIDs[id] {
-			left = append(left, id)
-		}
-	}
-
-	if len(joined) == 0 && len(left) == 0 {
-		return
-	}
-
-	changedIDs := append(joined, left...)
 	names := CachedResolveDisplayNames(r.db, changedIDs)
 
-	for _, uid := range joined {
-		displayName := names[uid]
-		if displayName == "" {
-			displayName = fmt.Sprintf("%d", uid)
-		}
+	for _, ev := range events {
+		r.postMemberChangeCard(cfg, clan, ev.UserID, names[ev.UserID], ev.Kind == Joined)
+	}
+}
 
-		avatar, _ := FetchAvatarHeadshot(uid)
-
-		img, err := GenerateMemberChangeImage(
-			cfg.ClanName, displayName, "", clan.TotalMembers(), clan.MemberCapacity, avatar, true,
-		)
+// currentScores pairs every current clan member (owner included) with their
+// Score in the active battle; a member who has earned nothing has a Score of 0.
+// With no known battle, members keep their last seen Score.
+func (r *Reporter) currentScores(clanName string, clan *ClanData, battleID string) ([]MemberScore, error) {
+	scores := make(map[int64]int64)
+	if battleID == "" {
+		known, err := r.roster.Members(clanName)
 		if err != nil {
+			return nil, err
+		}
+		for _, m := range known {
+			scores[m.UserID] = m.Score
+		}
+	} else if battle, ok := clan.Battles[battleID]; ok {
+		for _, c := range battle.PointContributions {
+			scores[c.UserID] = c.Points
+		}
+	}
+
+	ids := clan.AllMemberIDs()
+	members := make([]MemberScore, 0, len(ids))
+	for _, id := range ids {
+		members = append(members, MemberScore{UserID: id, Score: scores[id]})
+	}
+	return members, nil
+}
+
+func (r *Reporter) postMemberChangeCard(cfg ClanConfig, clan *ClanData, uid int64, displayName string, joined bool) {
+	if displayName == "" {
+		displayName = fmt.Sprintf("%d", uid)
+	}
+
+	avatar, _ := FetchAvatarHeadshot(uid)
+
+	img, err := GenerateMemberChangeImage(
+		cfg.ClanName, displayName, "", clan.TotalMembers(), clan.MemberCapacity, avatar, joined,
+	)
+	if err != nil {
+		if joined {
 			log.Printf("[reporter] generate join image: %v", err)
-			continue
-		}
-
-		pngData, err := encodeImagePNG(img)
-		if err != nil {
-			continue
-		}
-		r.session.ChannelFileSend(cfg.MemberChannel, fmt.Sprintf("%s_joined.png", displayName),
-			bytes.NewReader(pngData))
-		log.Printf("[reporter] %s joined %s", displayName, cfg.ClanName)
-	}
-
-	for _, uid := range left {
-		displayName := names[uid]
-		if displayName == "" {
-			displayName = fmt.Sprintf("%d", uid)
-		}
-
-		avatar, _ := FetchAvatarHeadshot(uid)
-
-		img, err := GenerateMemberChangeImage(
-			cfg.ClanName, displayName, "", clan.TotalMembers(), clan.MemberCapacity, avatar, false,
-		)
-		if err != nil {
+		} else {
 			log.Printf("[reporter] generate leave image: %v", err)
-			continue
 		}
-
-		pngData, err := encodeImagePNG(img)
-		if err != nil {
-			continue
-		}
-		r.session.ChannelFileSend(cfg.MemberChannel, fmt.Sprintf("%s_left.png", displayName),
-			bytes.NewReader(pngData))
-		log.Printf("[reporter] %s left %s", displayName, cfg.ClanName)
+		return
 	}
 
-	// Update stored members — must succeed or next tick will re-detect the same changes
-	if err := SetStoredMembers(r.db, cfg.ClanName, currentIDSlice); err != nil {
-		log.Printf("[reporter] update stored members for %s: %v", cfg.ClanName, err)
+	verb := "left"
+	if joined {
+		verb = "joined"
 	}
+
+	pngData, err := encodeImagePNG(img)
+	if err != nil {
+		return
+	}
+	r.session.ChannelFileSend(cfg.MemberChannel, fmt.Sprintf("%s_%s.png", displayName, verb),
+		bytes.NewReader(pngData))
+	log.Printf("[reporter] %s %s %s", displayName, verb, cfg.ClanName)
 }
 
 func equalsIgnoreCase(a, b string) bool {
