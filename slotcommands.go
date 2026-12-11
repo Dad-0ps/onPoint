@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -17,7 +18,8 @@ import (
 // register Slot Partners and view the clan's roster. It defaults to members
 // with Manage Server; admins can grant an officer role through
 // Server Settings → Integrations.
-func RegisterSlotCommands(s *discordgo.Session, db *sql.DB) {
+// sheetsClient may be nil when no Google service account is configured.
+func RegisterSlotCommands(s *discordgo.Session, db *sql.DB, sheetsClient *SheetsClient) {
 	roster := NewRoster(db)
 
 	s.AddHandler(func(s *discordgo.Session, i *discordgo.InteractionCreate) {
@@ -34,7 +36,7 @@ func RegisterSlotCommands(s *discordgo.Session, db *sql.DB) {
 			Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
 			Data: &discordgo.InteractionResponseData{Flags: discordgo.MessageFlagsEphemeral},
 		})
-		replyEphemeral(s, i, runSlotCommand(db, roster, data.Options[0]))
+		replyEphemeral(s, i, runSlotCommand(db, roster, sheetsClient, data.Options[0]))
 	})
 
 	s.AddHandler(func(s *discordgo.Session, r *discordgo.Ready) {
@@ -47,7 +49,7 @@ func RegisterSlotCommands(s *discordgo.Session, db *sql.DB) {
 }
 
 // runSlotCommand carries out one /slot subcommand and returns the reply lines.
-func runSlotCommand(db *sql.DB, roster *Roster, sub *discordgo.ApplicationCommandInteractionDataOption) []string {
+func runSlotCommand(db *sql.DB, roster *Roster, sheetsClient *SheetsClient, sub *discordgo.ApplicationCommandInteractionDataOption) []string {
 	opts := slotOptions(sub)
 	clan := strings.ToLower(strings.TrimSpace(opts["clan"]))
 	tracked, err := isTrackedClan(db, clan)
@@ -71,6 +73,8 @@ func runSlotCommand(db *sql.DB, roster *Roster, sub *discordgo.ApplicationComman
 		return []string{slotRemove(roster, clan, opts)}
 	case "candidates":
 		return []string{slotCandidates(roster, clan, opts)}
+	case "sheet":
+		return []string{slotSheet(db, roster, sheetsClient, clan, opts)}
 	case "list":
 		return slotList(db, roster, clan)
 	}
@@ -125,6 +129,11 @@ func slotCommand() *discordgo.ApplicationCommand {
 					Name: "n", Description: "Number of Cycle Candidates",
 					Type: discordgo.ApplicationCommandOptionInteger, Required: true,
 					MinValue: &minCandidates, MaxValue: maxCandidateCount,
+				}),
+			sub("sheet", "Link a Google Sheet that OnPoint keeps current with the roster", clan,
+				&discordgo.ApplicationCommandOption{
+					Name: "url", Description: "Link to the Google Sheet, shared with OnPoint's service account as an Editor",
+					Type: discordgo.ApplicationCommandOptionString, Required: true,
 				}),
 			sub("list", "Show every Slot with its Holder, Score and Cycle Candidates (only you see it)", clan),
 		},
@@ -288,6 +297,55 @@ func slotCandidates(roster *Roster, clan string, opts map[string]string) string 
 	return fmt.Sprintf("**%s** now flags its lowest **%d** Holders as Cycle Candidates from day 3 of each Battle.", clan, n)
 }
 
+// slotSheet links the clan's Roster Sheet. It writes the current Battle's
+// tab first, so a sheet OnPoint can't edit is refused rather than linked.
+func slotSheet(db *sql.DB, roster *Roster, sheetsClient *SheetsClient, clan string, opts map[string]string) string {
+	if sheetsClient == nil {
+		return "Roster Sheets aren't set up on this bot: it has no Google service account (`GOOGLE_SERVICE_ACCOUNT_JSON`)."
+	}
+	sheetID, err := ParseSheetID(opts["url"])
+	if err != nil {
+		return "That isn't a Google Sheets link. Paste the sheet's URL from your browser."
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	now := time.Now()
+	battle, err := FetchActiveBattle()
+	if err != nil {
+		log.Printf("[slash] /slot sheet: fetch active battle: %v", err)
+	}
+	if battle != nil && battle.ConfigName != "" {
+		err = publishRosterSheet(ctx, sheetsClient, db, roster, clan, sheetID, battle.ConfigName, BattleStart(battle, now), now)
+	} else {
+		err = sheetsClient.CheckAccess(ctx, sheetID)
+	}
+	switch {
+	case errors.Is(err, ErrSheetNotShared):
+		return fmt.Sprintf("OnPoint can't edit that sheet. Share it with **%s** as an **Editor**, then run this again.", sheetsClient.Email)
+	case errors.Is(err, ErrSheetNotFound):
+		return "No Google Sheet found at that link. Check the URL and that the sheet hasn't been deleted."
+	case errors.Is(err, ErrSheetsAPIOff):
+		return "The bot's Google Cloud project doesn't have the Google Sheets API enabled. Ask the bot owner to enable it."
+	case errors.Is(err, ErrSheetRateLimited):
+		return "Google Sheets is busy right now. Try again in a minute."
+	case err != nil:
+		return fmt.Sprintf("Couldn't write to that sheet: %v", err)
+	}
+
+	if err := roster.LinkSheet(clan, sheetID); err != nil {
+		return fmt.Sprintf("Error: %v", err)
+	}
+	msg := fmt.Sprintf("Linked the Roster Sheet for **%s**: %s", clan, SheetURL(sheetID))
+	if battle != nil && battle.ConfigName != "" {
+		msg += fmt.Sprintf("\nThe **%s** tab is filled in and updates after every join or leave, and every %d minutes.",
+			SheetTabName(battle.ConfigName), int(sheetRefreshInterval.Minutes()))
+	} else {
+		msg += "\nNo Battle is running, so it will fill in when the next one starts."
+	}
+	return msg
+}
+
 func slotList(db *sql.DB, roster *Roster, clan string) []string {
 	now := time.Now()
 	battle, err := FetchActiveBattle()
@@ -332,6 +390,9 @@ func slotList(db *sql.DB, roster *Roster, clan string) []string {
 	}
 
 	lines := []string{fmt.Sprintf("**Roster: %s** (%d Slots)", clan, len(slots))}
+	if sheetID, err := roster.SheetID(clan); err == nil && sheetID != "" {
+		lines = append(lines, "📄 Roster Sheet: "+SheetURL(sheetID))
+	}
 	lines = append(lines, candidateSummary(slots, n, now, start, holderText)...)
 	lines = append(lines, "")
 	for _, slot := range slots {

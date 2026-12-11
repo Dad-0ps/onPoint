@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
@@ -16,18 +17,29 @@ type Reporter struct {
 	db      *sql.DB
 	tracker *Tracker
 	roster  *Roster
+	sheets  *SheetsClient // nil when no service account is configured
 	cfg     *Config
 	stopCh  chan struct{}
+
+	// lastSheetWrite is when each clan's Roster Sheet was last written.
+	// Only the reporter loop touches it.
+	lastSheetWrite map[string]time.Time
 }
 
-func NewReporter(s *discordgo.Session, db *sql.DB, tracker *Tracker, cfg *Config) *Reporter {
+// sheetRefreshInterval is how often a Roster Sheet is rewritten when
+// nobody has joined or left.
+const sheetRefreshInterval = 5 * time.Minute
+
+func NewReporter(s *discordgo.Session, db *sql.DB, tracker *Tracker, sheets *SheetsClient, cfg *Config) *Reporter {
 	return &Reporter{
-		session: s,
-		db:      db,
-		tracker: tracker,
-		roster:  NewRoster(db),
-		cfg:     cfg,
-		stopCh:  make(chan struct{}),
+		session:        s,
+		db:             db,
+		tracker:        tracker,
+		roster:         NewRoster(db),
+		sheets:         sheets,
+		cfg:            cfg,
+		stopCh:         make(chan struct{}),
+		lastSheetWrite: make(map[string]time.Time),
 	}
 }
 
@@ -82,6 +94,7 @@ func (r *Reporter) tick(lastReport map[string]time.Time) {
 	} else if activeBattle != nil {
 		battleID = activeBattle.ConfigName
 	}
+	battleStart := BattleStart(activeBattle, now)
 
 	for _, cfg := range configs {
 		// One clan fetch per tick, shared by the roster and the report.
@@ -92,7 +105,8 @@ func (r *Reporter) tick(lastReport map[string]time.Time) {
 
 		// Roster evaluated every tick regardless of pause state or member channel
 		if clan != nil {
-			r.evaluateRoster(cfg, clan, battleID)
+			changed := r.evaluateRoster(cfg, clan, battleID)
+			r.refreshSheet(cfg.ClanName, battleID, battleStart, changed)
 		}
 
 		if !cfg.ReportsEnabled {
@@ -247,22 +261,22 @@ func (r *Reporter) checkRankChange(cfg ClanConfig) {
 
 // evaluateRoster runs the clan through the Roster and, when the clan has a
 // member channel, posts a card for each event: joined, left, or one combined
-// card for a Cycle.
-func (r *Reporter) evaluateRoster(cfg ClanConfig, clan *ClanData, battleID string) {
+// card for a Cycle. It reports whether anything changed.
+func (r *Reporter) evaluateRoster(cfg ClanConfig, clan *ClanData, battleID string) (changed bool) {
 	scores, err := r.currentScores(cfg.ClanName, clan, battleID)
 	if err != nil {
 		log.Printf("[reporter] read roster for %s: %v", cfg.ClanName, err)
-		return
+		return false
 	}
 
 	events, err := r.roster.Evaluate(cfg.ClanName, battleID, scores, time.Now())
 	if err != nil {
 		log.Printf("[reporter] evaluate roster for %s: %v", cfg.ClanName, err)
-		return
+		return false
 	}
 
 	if cfg.MemberChannel == "" || len(events) == 0 {
-		return
+		return len(events) > 0
 	}
 
 	changedIDs := make([]int64, 0, len(events))
@@ -281,6 +295,7 @@ func (r *Reporter) evaluateRoster(cfg ClanConfig, clan *ClanData, battleID strin
 		}
 		r.postMemberChangeCard(cfg, clan, ev.UserID, names[ev.UserID], ev.Kind == Joined)
 	}
+	return true
 }
 
 func (r *Reporter) postCycleCard(cfg ClanConfig, clan *ClanData, ev RosterEvent, names map[int64]string) {
@@ -386,4 +401,34 @@ func equalsIgnoreCase(a, b string) bool {
 		}
 	}
 	return true
+}
+
+// refreshSheet writes the clan's Roster Sheet right after a change, and
+// otherwise at most every sheetRefreshInterval. It does nothing without a
+// linked sheet, a service account, or a known Battle to name the tab after.
+func (r *Reporter) refreshSheet(clan, battleID string, battleStart time.Time, changed bool) {
+	if r.sheets == nil || battleID == "" {
+		return
+	}
+	now := time.Now()
+	if !changed && now.Sub(r.lastSheetWrite[clan]) < sheetRefreshInterval {
+		return
+	}
+	sheetID, err := r.roster.SheetID(clan)
+	if err != nil {
+		log.Printf("[reporter] sheet link for %s: %v", clan, err)
+		return
+	}
+	if sheetID == "" {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := publishRosterSheet(ctx, r.sheets, r.db, r.roster, clan, sheetID, battleID, battleStart, now); err != nil {
+		// Not marked written, so the next tick tries again.
+		log.Printf("[reporter] write Roster Sheet for %s: %v", clan, err)
+		return
+	}
+	r.lastSheetWrite[clan] = now
 }

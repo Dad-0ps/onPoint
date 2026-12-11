@@ -13,6 +13,9 @@ type Config struct {
 	TrackerClans       int
 	TrackerIntervalSec int
 	DBPath             string
+	// GoogleServiceAccount is the service account key for Roster Sheets:
+	// a path to its JSON file or the JSON itself. Empty disables sheets.
+	GoogleServiceAccount string
 }
 
 func LoadConfig() (*Config, error) {
@@ -24,6 +27,8 @@ func LoadConfig() (*Config, error) {
 		TrackerClans:       envInt("TRACKER_CLANS", 50),
 		TrackerIntervalSec: envInt("TRACKER_INTERVAL_SECONDS", 180),
 		DBPath:             envOrDefault("DB_PATH", "onpoint.db"),
+
+		GoogleServiceAccount: os.Getenv("GOOGLE_SERVICE_ACCOUNT_JSON"),
 	}
 
 	return cfg, nil

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -36,9 +37,19 @@ func main() {
 
 	dg.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentsDirectMessages | discordgo.IntentsMessageContent
 
+	var sheetsClient *SheetsClient
+	if cfg.GoogleServiceAccount != "" {
+		sheetsClient, err = NewSheetsClient(context.Background(), cfg.GoogleServiceAccount)
+		if err != nil {
+			log.Printf("Roster Sheets disabled: %v", err)
+		} else {
+			log.Printf("Roster Sheets enabled; share sheets with %s", sheetsClient.Email)
+		}
+	}
+
 	NewBot(dg, cfg, tracker, db)
 	RegisterSlashCommands(dg, db)
-	RegisterSlotCommands(dg, db)
+	RegisterSlotCommands(dg, db, sheetsClient)
 	RegisterLeagueCommand(dg)
 
 	if err := dg.Open(); err != nil {
@@ -49,7 +60,7 @@ func main() {
 	tracker.Start()
 	defer tracker.Stop()
 
-	reporter := NewReporter(dg, db, tracker, cfg)
+	reporter := NewReporter(dg, db, tracker, sheetsClient, cfg)
 	reporter.Start()
 	defer reporter.Stop()
 

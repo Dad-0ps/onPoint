@@ -56,6 +56,28 @@ Discord bot for tracking Pet Simulator 99 clan battle points per member.
 | `TRACKER_INTERVAL_SECONDS` | `180` | Seconds between PPM tracking polls |
 | `TURSO_URL` | (required) | Turso database URL |
 | `TURSO_AUTH_TOKEN` | (required) | Turso auth token |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | (empty: off) | Google service account key for Roster Sheets: a path to the JSON key file, or the JSON itself |
+
+## Roster Sheet
+
+OnPoint can keep a Google Sheet per clan up to date with the roster: every Slot with its Holder and Score, on a tab named after the current Battle. It rewrites the tab right after anyone joins or leaves, and every 5 minutes otherwise. The bot owns that data: edits to the roster columns are overwritten, never read back.
+
+### One-time setup (bot owner)
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project (or pick one) and enable the **Google Sheets API**.
+2. Under **IAM & Admin → Service Accounts**, create a service account. It needs no roles.
+3. On the service account, open **Keys → Add key → Create new key → JSON**, and save the file somewhere private next to the bot.
+4. Set `GOOGLE_SERVICE_ACCOUNT_JSON` in `.env` to that file's path, and restart the bot. The log shows the address to share sheets with: `Roster Sheets enabled; share sheets with …@….iam.gserviceaccount.com`.
+
+Keep the key file private: anyone with it can edit every sheet shared with the service account.
+
+### Linking a sheet (officers)
+
+1. Create a Google Sheet in your own Drive. You own it and decide who else can see it.
+2. **Share** it with the service account's email (ask the bot owner for it) as an **Editor**.
+3. In Discord, run `/slot sheet <clan> <sheet URL>`. OnPoint writes the current Battle's tab straight away. If it can't, it tells you why: usually the sheet isn't shared with the service account as an Editor.
+
+`/slot list` includes a link to the linked sheet.
 
 ## How it works
 
