@@ -56,6 +56,21 @@ func migrate(db *sql.DB) error {
 		`ALTER TABLE clan_members ADD COLUMN last_score INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE clan_members ADD COLUMN first_seen INTEGER NOT NULL DEFAULT 0`,
 
+		`CREATE TABLE IF NOT EXISTS slots (
+			slot_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+			clan_name   TEXT NOT NULL,
+			label       TEXT NOT NULL COLLATE NOCASE,
+			UNIQUE (clan_name, label)
+		)`,
+
+		`CREATE TABLE IF NOT EXISTS slot_partners (
+			clan_name   TEXT NOT NULL,
+			slot_id     INTEGER NOT NULL,
+			user_id     INTEGER NOT NULL,
+			PRIMARY KEY (clan_name, user_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_slot_partners_slot ON slot_partners(slot_id)`,
+
 		`CREATE TABLE IF NOT EXISTS player_names (
 			user_id      INTEGER PRIMARY KEY,
 			display_name TEXT NOT NULL,

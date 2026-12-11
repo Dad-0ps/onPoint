@@ -313,3 +313,52 @@ func CachedResolveDisplayNames(db *sql.DB, userIDs []int64) map[int64]string {
 
 	return cached
 }
+
+const robloxUsernamesAPI = "https://users.roblox.com/v1/usernames/users"
+
+type robloxUsernameRequest struct {
+	Usernames          []string `json:"usernames"`
+	ExcludeBannedUsers bool     `json:"excludeBannedUsers"`
+}
+
+type robloxUsernameResponse struct {
+	Data []struct {
+		RequestedUsername string `json:"requestedUsername"`
+		ID                int64  `json:"id"`
+	} `json:"data"`
+}
+
+// ResolveUsernames looks up Roblox user IDs by username. The result is keyed
+// by lowercased username; usernames that don't exist are absent.
+func ResolveUsernames(usernames []string) (map[string]int64, error) {
+	result := make(map[string]int64, len(usernames))
+	for i := 0; i < len(usernames); i += 100 {
+		end := min(i+100, len(usernames))
+		body, err := json.Marshal(robloxUsernameRequest{Usernames: usernames[i:end]})
+		if err != nil {
+			return nil, err
+		}
+
+		resp, err := httpClient.Post(robloxUsernamesAPI, "application/json", strings.NewReader(string(body)))
+		if err != nil {
+			return nil, fmt.Errorf("request failed: %w", err)
+		}
+		respBody, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			return nil, fmt.Errorf("read body: %w", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBody))
+		}
+
+		var decoded robloxUsernameResponse
+		if err := json.Unmarshal(respBody, &decoded); err != nil {
+			return nil, fmt.Errorf("decode: %w", err)
+		}
+		for _, u := range decoded.Data {
+			result[strings.ToLower(u.RequestedUsername)] = u.ID
+		}
+	}
+	return result, nil
+}
