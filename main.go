@@ -38,6 +38,7 @@ func main() {
 
 	NewBot(dg, cfg, tracker, db)
 	RegisterSlashCommands(dg, db)
+	RegisterSlotCommands(dg, db)
 	RegisterLeagueCommand(dg)
 
 	if err := dg.Open(); err != nil {
