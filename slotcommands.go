@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -262,7 +263,7 @@ func slotRemove(roster *Roster, clan string, opts map[string]string) string {
 }
 
 func slotList(db *sql.DB, roster *Roster, clan string) []string {
-	slots, err := roster.View(clan)
+	slots, err := roster.View(clan, time.Now())
 	if err != nil {
 		return []string{fmt.Sprintf("Error: %v", err)}
 	}
@@ -289,15 +290,18 @@ func slotList(db *sql.DB, roster *Roster, clan string) []string {
 	for _, slot := range slots {
 		holders := make([]string, 0, len(slot.Holders))
 		for _, h := range slot.Holders {
-			holders = append(holders, fmt.Sprintf("%s (%s)", name(h.UserID), formatNumber(h.Score)))
+			holders = append(holders, fmt.Sprintf("%s (%s, held %s)", name(h.UserID), formatNumber(h.Score), formatTimeHeld(h.TimeHeld)))
 		}
 		if slot.Label == "" {
 			lines = append(lines, "• "+strings.Join(holders, ", "))
 			continue
 		}
-		holder := "no Holder"
-		if len(holders) > 0 {
-			holder = strings.Join(holders, ", ")
+		holder := strings.Join(holders, ", ")
+		switch {
+		case slot.Vacant():
+			holder = "🟥 **Vacant**"
+		case slot.Overlapping():
+			holder = "🟨 **Overlapping**: " + holder
 		}
 		partners := make([]string, 0, len(slot.Partners))
 		for _, id := range slot.Partners {
@@ -339,5 +343,18 @@ func replyEphemeral(s *discordgo.Session, i *discordgo.InteractionCreate, lines 
 			Content: c,
 			Flags:   discordgo.MessageFlagsEphemeral,
 		})
+	}
+}
+
+// formatTimeHeld shows Time Held as days and hours, or hours and minutes.
+func formatTimeHeld(d time.Duration) string {
+	d = d.Round(time.Minute)
+	switch {
+	case d >= 24*time.Hour:
+		return fmt.Sprintf("%dd %dh", int(d.Hours())/24, int(d.Hours())%24)
+	case d >= time.Hour:
+		return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
+	default:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
 	}
 }

@@ -8,7 +8,7 @@ import (
 
 func view(t *testing.T, r *Roster) []RosterSlot {
 	t.Helper()
-	slots, err := r.View("0fcl")
+	slots, err := r.View("0fcl", battleStart)
 	if err != nil {
 		t.Fatalf("view: %v", err)
 	}

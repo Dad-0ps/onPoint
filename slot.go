@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 var (
@@ -33,10 +34,18 @@ type RosterSlot struct {
 	Holders  []RosterHolder // partners currently in the clan
 }
 
-// RosterHolder is a member currently holding a Slot, with their Score.
+// Vacant reports a registered Slot with no Holder in the clan.
+func (s RosterSlot) Vacant() bool { return s.Label != "" && len(s.Holders) == 0 }
+
+// Overlapping reports a Slot with more than one of its partners in the clan.
+func (s RosterSlot) Overlapping() bool { return len(s.Holders) > 1 }
+
+// RosterHolder is a member currently holding a Slot, with their Score and
+// Time Held (since the bot first saw them join).
 type RosterHolder struct {
-	UserID int64
-	Score  int64
+	UserID   int64
+	Score    int64
+	TimeHeld time.Duration
 }
 
 // CreateSlot registers a new Slot in the clan under an officer-chosen label.
@@ -83,17 +92,21 @@ func (r *Roster) AddPartner(clan, label string, userID int64) error {
 }
 
 // RemovePartner removes a player from whichever Slot they are registered to.
+// Any Cycle pending on their leave is cancelled.
 func (r *Roster) RemovePartner(clan string, userID int64) error {
-	res, err := r.db.Exec("DELETE FROM slot_partners WHERE clan_name = ? AND user_id = ?", clan, userID)
-	if err != nil {
+	return r.withTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec("DELETE FROM slot_partners WHERE clan_name = ? AND user_id = ?", clan, userID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return ErrNotAPartner
+		}
+		_, err = tx.Exec("DELETE FROM cycles WHERE clan_name = ? AND left_user_id = ? AND joined_user_id IS NULL", clan, userID)
 		return err
-	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
-	} else if n == 0 {
-		return ErrNotAPartner
-	}
-	return nil
+	})
 }
 
 // RenameSlot changes a Slot's label, keeping its partners.
@@ -117,7 +130,8 @@ func (r *Roster) RenameSlot(clan, label, newLabel string) error {
 }
 
 // RemoveSlot deletes a Slot and its registrations; its partners become
-// unregistered players again.
+// unregistered players again. Its Cycle history is kept; a pending Cycle is
+// cancelled.
 func (r *Roster) RemoveSlot(clan, label string) error {
 	return r.withTx(func(tx *sql.Tx) error {
 		slotID, err := findSlot(tx, clan, label)
@@ -125,6 +139,9 @@ func (r *Roster) RemoveSlot(clan, label string) error {
 			return err
 		}
 		if _, err := tx.Exec("DELETE FROM slot_partners WHERE slot_id = ?", slotID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM cycles WHERE slot_id = ? AND joined_user_id IS NULL", slotID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec("DELETE FROM slots WHERE slot_id = ?", slotID); err != nil {
@@ -186,14 +203,14 @@ func addPartner(tx *sql.Tx, clan string, slotID, userID int64) error {
 
 // View returns every Slot in the clan: registered Slots by label, then each
 // member without partners as the Holder of their own Slot, highest Score first.
-func (r *Roster) View(clan string) ([]RosterSlot, error) {
+func (r *Roster) View(clan string, now time.Time) ([]RosterSlot, error) {
 	members, err := r.Members(clan)
 	if err != nil {
 		return nil, err
 	}
-	score := make(map[int64]int64, len(members))
+	holder := make(map[int64]RosterHolder, len(members))
 	for _, m := range members {
-		score[m.UserID] = m.Score
+		holder[m.UserID] = RosterHolder{UserID: m.UserID, Score: m.Score, TimeHeld: now.Sub(m.FirstSeen)}
 	}
 
 	rows, err := r.db.Query(`
@@ -226,8 +243,8 @@ func (r *Roster) View(clan string) ([]RosterSlot, error) {
 		slot := &view[len(view)-1]
 		slot.Partners = append(slot.Partners, *userID)
 		registered[*userID] = true
-		if s, ok := score[*userID]; ok {
-			slot.Holders = append(slot.Holders, RosterHolder{UserID: *userID, Score: s})
+		if h, ok := holder[*userID]; ok {
+			slot.Holders = append(slot.Holders, h)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -237,7 +254,7 @@ func (r *Roster) View(clan string) ([]RosterSlot, error) {
 	var own []RosterSlot
 	for _, m := range members {
 		if !registered[m.UserID] {
-			own = append(own, RosterSlot{Holders: []RosterHolder{{UserID: m.UserID, Score: m.Score}}})
+			own = append(own, RosterSlot{Holders: []RosterHolder{holder[m.UserID]}})
 		}
 	}
 	sort.SliceStable(own, func(i, j int) bool { return own[i].Holders[0].Score > own[j].Holders[0].Score })

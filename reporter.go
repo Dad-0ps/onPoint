@@ -245,8 +245,9 @@ func (r *Reporter) checkRankChange(cfg ClanConfig) {
 	})
 }
 
-// evaluateRoster runs the clan through the Roster and posts the joined/left
-// cards for its events when the clan has a member channel.
+// evaluateRoster runs the clan through the Roster and, when the clan has a
+// member channel, posts a card for each event: joined, left, or one combined
+// card for a Cycle.
 func (r *Reporter) evaluateRoster(cfg ClanConfig, clan *ClanData, battleID string) {
 	scores, err := r.currentScores(cfg.ClanName, clan, battleID)
 	if err != nil {
@@ -254,7 +255,7 @@ func (r *Reporter) evaluateRoster(cfg ClanConfig, clan *ClanData, battleID strin
 		return
 	}
 
-	events, err := r.roster.Evaluate(cfg.ClanName, scores, time.Now())
+	events, err := r.roster.Evaluate(cfg.ClanName, battleID, scores, time.Now())
 	if err != nil {
 		log.Printf("[reporter] evaluate roster for %s: %v", cfg.ClanName, err)
 		return
@@ -267,12 +268,45 @@ func (r *Reporter) evaluateRoster(cfg ClanConfig, clan *ClanData, battleID strin
 	changedIDs := make([]int64, 0, len(events))
 	for _, ev := range events {
 		changedIDs = append(changedIDs, ev.UserID)
+		if ev.Kind == Cycled {
+			changedIDs = append(changedIDs, ev.CycledOut)
+		}
 	}
 	names := CachedResolveDisplayNames(r.db, changedIDs)
 
 	for _, ev := range events {
+		if ev.Kind == Cycled {
+			r.postCycleCard(cfg, clan, ev, names)
+			continue
+		}
 		r.postMemberChangeCard(cfg, clan, ev.UserID, names[ev.UserID], ev.Kind == Joined)
 	}
+}
+
+func (r *Reporter) postCycleCard(cfg ClanConfig, clan *ClanData, ev RosterEvent, names map[int64]string) {
+	name := func(id int64) string {
+		if n := names[id]; n != "" {
+			return n
+		}
+		return fmt.Sprintf("%d", id)
+	}
+	outName, inName := name(ev.CycledOut), name(ev.UserID)
+
+	outAvatar, _ := FetchAvatarHeadshot(ev.CycledOut)
+	inAvatar, _ := FetchAvatarHeadshot(ev.UserID)
+
+	img, err := GenerateCycleImage(ev.Slot, outName, ev.Score, inName,
+		clan.TotalMembers(), clan.MemberCapacity, outAvatar, inAvatar)
+	if err != nil {
+		log.Printf("[reporter] generate cycle image: %v", err)
+		return
+	}
+	pngData, err := encodeImagePNG(img)
+	if err != nil {
+		return
+	}
+	r.session.ChannelFileSend(cfg.MemberChannel, "slot_cycled.png", bytes.NewReader(pngData))
+	log.Printf("[reporter] Slot %s cycled in %s: %s out, %s in", ev.Slot, cfg.ClanName, outName, inName)
 }
 
 // currentScores pairs every current clan member (owner included) with their
