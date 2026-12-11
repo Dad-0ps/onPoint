@@ -40,12 +40,14 @@ func (s RosterSlot) Vacant() bool { return s.Label != "" && len(s.Holders) == 0 
 // Overlapping reports a Slot with more than one of its partners in the clan.
 func (s RosterSlot) Overlapping() bool { return len(s.Holders) > 1 }
 
-// RosterHolder is a member currently holding a Slot, with their Score and
-// Time Held (since the bot first saw them join).
+// RosterHolder is a member currently holding a Slot, with their Score,
+// Time Held (since the bot first saw them join), and whether they are a
+// Cycle Candidate.
 type RosterHolder struct {
-	UserID   int64
-	Score    int64
-	TimeHeld time.Duration
+	UserID    int64
+	Score     int64
+	TimeHeld  time.Duration
+	Candidate bool
 }
 
 // CreateSlot registers a new Slot in the clan under an officer-chosen label.
@@ -201,16 +203,23 @@ func addPartner(tx *sql.Tx, clan string, slotID, userID int64) error {
 	return err
 }
 
-// View returns every Slot in the clan: registered Slots by label, then each
-// member without partners as the Holder of their own Slot, highest Score first.
-func (r *Roster) View(clan string, now time.Time) ([]RosterSlot, error) {
+// View returns every Slot in the clan at now: registered Slots by label, then
+// each member without partners as the Holder of their own Slot, highest Score
+// first. From day 3 of the Battle starting at battleStart, the Holders with
+// the clan's lowest Scores are flagged as Cycle Candidates.
+func (r *Roster) View(clan string, now, battleStart time.Time) ([]RosterSlot, error) {
 	members, err := r.Members(clan)
 	if err != nil {
 		return nil, err
 	}
+	n, err := r.CandidateCount(clan)
+	if err != nil {
+		return nil, err
+	}
+	candidate := cycleCandidates(members, n, now, battleStart)
 	holder := make(map[int64]RosterHolder, len(members))
 	for _, m := range members {
-		holder[m.UserID] = RosterHolder{UserID: m.UserID, Score: m.Score, TimeHeld: now.Sub(m.FirstSeen)}
+		holder[m.UserID] = RosterHolder{UserID: m.UserID, Score: m.Score, TimeHeld: now.Sub(m.FirstSeen), Candidate: candidate[m.UserID]}
 	}
 
 	rows, err := r.db.Query(`

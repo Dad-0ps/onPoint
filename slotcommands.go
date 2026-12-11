@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,6 +69,8 @@ func runSlotCommand(db *sql.DB, roster *Roster, sub *discordgo.ApplicationComman
 		return []string{slotRename(roster, clan, opts)}
 	case "remove":
 		return []string{slotRemove(roster, clan, opts)}
+	case "candidates":
+		return []string{slotCandidates(roster, clan, opts)}
 	case "list":
 		return slotList(db, roster, clan)
 	}
@@ -75,6 +79,7 @@ func runSlotCommand(db *sql.DB, roster *Roster, sub *discordgo.ApplicationComman
 
 func slotCommand() *discordgo.ApplicationCommand {
 	manageServer := int64(discordgo.PermissionManageGuild)
+	minCandidates := 1.0
 	clan := &discordgo.ApplicationCommandOption{
 		Name: "clan", Description: "Clan name (e.g. 0fcl)",
 		Type: discordgo.ApplicationCommandOptionString, Required: true,
@@ -115,7 +120,13 @@ func slotCommand() *discordgo.ApplicationCommand {
 					Type: discordgo.ApplicationCommandOptionString, Required: true,
 				}),
 			sub("remove", "Remove a Slot and all its registrations", clan, label("Label of the Slot")),
-			sub("list", "Show every Slot with its Holder and Score (only you see it)", clan),
+			sub("candidates", "Set how many of the lowest-Score Holders are Cycle Candidates (default 10)", clan,
+				&discordgo.ApplicationCommandOption{
+					Name: "n", Description: "Number of Cycle Candidates",
+					Type: discordgo.ApplicationCommandOptionInteger, Required: true,
+					MinValue: &minCandidates, MaxValue: maxCandidateCount,
+				}),
+			sub("list", "Show every Slot with its Holder, Score and Cycle Candidates (only you see it)", clan),
 		},
 	}
 }
@@ -123,6 +134,10 @@ func slotCommand() *discordgo.ApplicationCommand {
 func slotOptions(sub *discordgo.ApplicationCommandInteractionDataOption) map[string]string {
 	opts := make(map[string]string, len(sub.Options))
 	for _, o := range sub.Options {
+		if o.Type == discordgo.ApplicationCommandOptionInteger {
+			opts[o.Name] = strconv.FormatInt(o.IntValue(), 10)
+			continue
+		}
 		opts[o.Name] = o.StringValue()
 	}
 	return opts
@@ -262,8 +277,30 @@ func slotRemove(roster *Roster, clan string, opts map[string]string) string {
 	return fmt.Sprintf("Removed Slot **%s** from **%s**.", label, clan)
 }
 
+func slotCandidates(roster *Roster, clan string, opts map[string]string) string {
+	n, err := strconv.Atoi(opts["n"])
+	if err == nil {
+		err = roster.SetCandidateCount(clan, n)
+	}
+	if err != nil {
+		return fmt.Sprintf("Error: %v", err)
+	}
+	return fmt.Sprintf("**%s** now flags its lowest **%d** Holders as Cycle Candidates from day 3 of each Battle.", clan, n)
+}
+
 func slotList(db *sql.DB, roster *Roster, clan string) []string {
-	slots, err := roster.View(clan, time.Now())
+	now := time.Now()
+	battle, err := FetchActiveBattle()
+	if err != nil {
+		log.Printf("[slash] /slot list: fetch active battle: %v", err)
+	}
+	start := BattleStart(battle, now)
+
+	slots, err := roster.View(clan, now, start)
+	if err != nil {
+		return []string{fmt.Sprintf("Error: %v", err)}
+	}
+	n, err := roster.CandidateCount(clan)
 	if err != nil {
 		return []string{fmt.Sprintf("Error: %v", err)}
 	}
@@ -286,11 +323,21 @@ func slotList(db *sql.DB, roster *Roster, clan string) []string {
 		return fmt.Sprintf("%d", id)
 	}
 
+	holderText := func(h RosterHolder) string {
+		text := fmt.Sprintf("%s (%s, held %s)", name(h.UserID), formatNumber(h.Score), formatTimeHeld(h.TimeHeld))
+		if h.Candidate {
+			text = "⚠️ " + text
+		}
+		return text
+	}
+
 	lines := []string{fmt.Sprintf("**Roster: %s** (%d Slots)", clan, len(slots))}
+	lines = append(lines, candidateSummary(slots, n, now, start, holderText)...)
+	lines = append(lines, "")
 	for _, slot := range slots {
 		holders := make([]string, 0, len(slot.Holders))
 		for _, h := range slot.Holders {
-			holders = append(holders, fmt.Sprintf("%s (%s, held %s)", name(h.UserID), formatNumber(h.Score), formatTimeHeld(h.TimeHeld)))
+			holders = append(holders, holderText(h))
 		}
 		if slot.Label == "" {
 			lines = append(lines, "• "+strings.Join(holders, ", "))
@@ -357,4 +404,28 @@ func formatTimeHeld(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%dm", int(d.Minutes()))
 	}
+}
+
+// candidateSummary lists the clan's Cycle Candidates, lowest Score first, or
+// says when they will appear.
+func candidateSummary(slots []RosterSlot, n int, now, battleStart time.Time, holderText func(RosterHolder) string) []string {
+	if from := CandidatesStart(battleStart); now.Before(from) {
+		return []string{fmt.Sprintf("Cycle Candidates (lowest %d) appear <t:%d:R>.", n, from.Unix())}
+	}
+	var flagged []RosterHolder
+	for _, slot := range slots {
+		for _, h := range slot.Holders {
+			if h.Candidate {
+				flagged = append(flagged, h)
+			}
+		}
+	}
+	sort.Slice(flagged, func(i, j int) bool {
+		return flagged[i].Score < flagged[j].Score || (flagged[i].Score == flagged[j].Score && flagged[i].UserID < flagged[j].UserID)
+	})
+	lines := []string{fmt.Sprintf("**Cycle Candidates** (lowest %d):", n)}
+	for _, h := range flagged {
+		lines = append(lines, "  "+holderText(h))
+	}
+	return lines
 }
