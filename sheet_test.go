@@ -2,9 +2,11 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/api/googleapi"
 )
@@ -75,24 +77,29 @@ func TestLinkingASheetKeepsTheClansCycleCandidateCount(t *testing.T) {
 	}
 }
 
-func TestTheRosterSheetListsEverySlotWithItsHolderAndScore(t *testing.T) {
+func TestTheRosterAreaPutsVacantSlotsThenCycleCandidatesThenLowScoresFirst(t *testing.T) {
 	slots := []RosterSlot{
-		{Label: "Alts", Partners: []int64{1, 11}, Holders: []RosterHolder{{UserID: 1, Score: 100}}},
-		{Label: "Busy", Partners: []int64{3, 33}, Holders: []RosterHolder{{UserID: 3, Score: 70}, {UserID: 33, Score: 0}}},
+		{Label: "Alts", Partners: []int64{1, 11}, Holders: []RosterHolder{{UserID: 1, Score: 100, TimeHeld: 90 * time.Minute}}},
+		{Label: "Busy", Partners: []int64{3, 33}, Holders: []RosterHolder{
+			{UserID: 3, Score: 70, TimeHeld: 26 * time.Hour, Candidate: true},
+			{UserID: 33, Score: 0, TimeHeld: 5 * time.Minute, Candidate: true},
+		}},
 		{Label: "Empty", Partners: []int64{4}},
-		{Holders: []RosterHolder{{UserID: 2, Score: 900}}},
+		{Holders: []RosterHolder{{UserID: 2, Score: 900, TimeHeld: 50 * time.Hour}}},
+		{Holders: []RosterHolder{{UserID: 5, Score: 40, TimeHeld: 3 * time.Hour}}},
 	}
-	names := map[int64]string{1: "Bob", 3: "Cat", 33: "CatAlt", 2: "Dee"}
+	names := map[int64]string{1: "Bob", 2: "Dee", 3: "Cat", 33: "CatAlt", 5: "Eve"}
 
 	got := RosterSheetRows(slots, names)
 
 	want := [][]any{
-		{"Slot", "Holder", "Score"},
-		{"Alts", "Bob", int64(100)},
-		{"Busy", "Cat", int64(70)},
-		{"Busy", "CatAlt", int64(0)},
-		{"Empty", "", ""},
-		{"", "Dee", int64(900)},
+		{"Slot", "Holder", "Score", "Time Held", "Status", "Cycle Candidate"},
+		{"Empty", "", "", "", "Vacant", ""},
+		{"Busy", "CatAlt", int64(0), "5m", "Overlapping", "Yes"},
+		{"Busy", "Cat", int64(70), "1d 2h", "Overlapping", "Yes"},
+		{"", "Eve", int64(40), "3h 0m", "", ""},
+		{"Alts", "Bob", int64(100), "1h 30m", "", ""},
+		{"", "Dee", int64(900), "2d 2h", "", ""},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows =\n  %v\nwant\n  %v", got, want)
@@ -138,5 +145,56 @@ func TestGoogleErrorsBecomeOnesOfficersCanActOn(t *testing.T) {
 	}
 	if got := sheetsError(nil); got != nil {
 		t.Errorf("sheetsError(nil) = %v, want nil", got)
+	}
+}
+
+func TestTheCycleHistoryListsEachCycleNewestFirst(t *testing.T) {
+	cycles := []CycleRecord{
+		{Slot: "Alts", CycledOut: 1, ScoreGivenUp: 100, CycledIn: 11,
+			LeftAt: time.Date(2026, 11, 29, 9, 58, 0, 0, time.UTC), At: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)},
+		{Slot: "Busy", CycledOut: 3, ScoreGivenUp: 70, CycledIn: 33,
+			LeftAt: time.Date(2026, 11, 30, 18, 5, 0, 0, time.UTC), At: time.Date(2026, 11, 30, 18, 5, 0, 0, time.UTC)},
+	}
+	names := map[int64]string{1: "Bob", 11: "BobAlt", 3: "Cat"}
+
+	got := CycleHistoryRows(cycles, names)
+
+	want := [][]any{
+		{"Cycled at (UTC)", "Slot", "Left", "Score given up", "Joined"},
+		{"2026-11-30 18:05", "Busy", "Cat", int64(70), "33"},
+		{"2026-11-29 10:00", "Alts", "Bob", int64(100), "BobAlt"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("rows =\n  %v\nwant\n  %v", got, want)
+	}
+}
+
+func TestABattleWithNoCyclesShowsAnEmptyHistory(t *testing.T) {
+	got := CycleHistoryRows(nil, nil)
+
+	if len(got) != 1 || got[0][0] != "Cycled at (UTC)" {
+		t.Fatalf("rows = %v, want only the header", got)
+	}
+}
+
+func TestAnOverlappingSlotStaysTogetherAndSlotNumbersSortByValue(t *testing.T) {
+	slots := []RosterSlot{
+		{Label: "Slot 10", Partners: []int64{10}},
+		{Label: "Slot 2", Partners: []int64{2}},
+		{Label: "Busy", Partners: []int64{3, 33}, Holders: []RosterHolder{
+			{UserID: 3, Score: 500}, {UserID: 33, Score: 10},
+		}},
+		{Holders: []RosterHolder{{UserID: 5, Score: 40}}},
+	}
+	names := map[int64]string{3: "Cat", 33: "CatAlt", 5: "Eve"}
+
+	var got []string
+	for _, row := range RosterSheetRows(slots, names)[1:] {
+		got = append(got, fmt.Sprint(row[0], "/", row[1]))
+	}
+
+	want := []string{"Slot 2/", "Slot 10/", "Busy/CatAlt", "Busy/Cat", "/Eve"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
 	}
 }

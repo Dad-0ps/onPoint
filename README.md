@@ -60,7 +60,12 @@ Discord bot for tracking Pet Simulator 99 clan battle points per member.
 
 ## Roster Sheet
 
-OnPoint can keep a Google Sheet per clan up to date with the roster: every Slot with its Holder and Score, on a tab named after the current Battle. It rewrites the tab right after anyone joins or leaves, and every 5 minutes otherwise. The bot owns that data: edits to the roster columns are overwritten, never read back.
+OnPoint can keep a Google Sheet per clan up to date with the roster, on a tab named after the current Battle:
+
+- **Columns A–F, the roster:** every Slot with its Holder, Score, Time Held, status (Vacant or Overlapping) and Cycle Candidate flag. Vacant Slots come first, then Cycle Candidates, then everyone else, each lowest Score first.
+- **Columns H–L, the Cycle history:** each Cycle in the Battle, newest first, with when it happened, the Slot, who left, the Score they gave up and who joined.
+
+It rewrites the tab right after anyone joins, leaves or Cycles, and every 5 minutes otherwise. Past Battles' tabs are left as they were, so each keeps its own history. The bot owns columns A–F and H–L: edits there are overwritten, never read back. Column G and everything past L are free for officers' notes.
 
 ### One-time setup (bot owner)
 

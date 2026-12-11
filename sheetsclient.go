@@ -15,13 +15,13 @@ import (
 	"google.golang.org/api/sheets/v4"
 )
 
-// rosterFirstColumn and rosterLastColumn bound the part of each Battle tab
-// the roster is written to. Everything in it is overwritten on each write;
-// officers' edits there are never read back.
-const (
-	rosterFirstColumn = "A"
-	rosterLastColumn  = "C"
-)
+// SheetArea is a block of columns on a tab that OnPoint owns: each write
+// puts Rows at the top of it and clears anything left below. Officers'
+// edits inside it are overwritten, never read back.
+type SheetArea struct {
+	FirstColumn, LastColumn string
+	Rows                    [][]any
+}
 
 var (
 	ErrSheetNotShared   = errors.New("the Roster Sheet isn't shared with OnPoint as an Editor")
@@ -88,23 +88,29 @@ func (c *SheetsClient) CheckAccess(ctx context.Context, sheetID string) error {
 	return sheetsError(err)
 }
 
-// WriteRoster replaces the roster on the sheet's tab, creating the tab if
-// it doesn't exist yet. The rows are written first and only leftover rows
+// WriteAreas replaces each area on the sheet's tab, creating the tab if it
+// doesn't exist yet. All rows are written first and only leftover rows
 // below them cleared, so the tab is never blank.
-func (c *SheetsClient) WriteRoster(ctx context.Context, sheetID, tab string, rows [][]any) error {
+func (c *SheetsClient) WriteAreas(ctx context.Context, sheetID, tab string, areas []SheetArea) error {
 	unlock := c.lock(sheetID)
 	defer unlock()
 
 	if err := c.ensureTab(ctx, sheetID, tab); err != nil {
 		return err
 	}
-	_, err := c.svc.Spreadsheets.Values.Update(sheetID, quoteTab(tab)+"!"+rosterFirstColumn+"1", &sheets.ValueRange{Values: rows}).
-		ValueInputOption("RAW").Context(ctx).Do()
+	var data []*sheets.ValueRange
+	var leftovers []string
+	for _, a := range areas {
+		data = append(data, &sheets.ValueRange{Range: fmt.Sprintf("%s!%s1", quoteTab(tab), a.FirstColumn), Values: a.Rows})
+		leftovers = append(leftovers, fmt.Sprintf("%s!%s%d:%s", quoteTab(tab), a.FirstColumn, len(a.Rows)+1, a.LastColumn))
+	}
+	_, err := c.svc.Spreadsheets.Values.BatchUpdate(sheetID, &sheets.BatchUpdateValuesRequest{
+		ValueInputOption: "RAW", Data: data,
+	}).Context(ctx).Do()
 	if err != nil {
 		return sheetsError(err)
 	}
-	leftover := fmt.Sprintf("%s!%s%d:%s", quoteTab(tab), rosterFirstColumn, len(rows)+1, rosterLastColumn)
-	_, err = c.svc.Spreadsheets.Values.Clear(sheetID, leftover, &sheets.ClearValuesRequest{}).Context(ctx).Do()
+	_, err = c.svc.Spreadsheets.Values.BatchClear(sheetID, &sheets.BatchClearValuesRequest{Ranges: leftovers}).Context(ctx).Do()
 	return sheetsError(err)
 }
 

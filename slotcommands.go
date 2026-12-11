@@ -338,7 +338,7 @@ func slotSheet(db *sql.DB, roster *Roster, sheetsClient *SheetsClient, clan stri
 	}
 	msg := fmt.Sprintf("Linked the Roster Sheet for **%s**: %s", clan, SheetURL(sheetID))
 	if battle != nil && battle.ConfigName != "" {
-		msg += fmt.Sprintf("\nThe **%s** tab is filled in and updates after every join or leave, and every %d minutes.",
+		msg += fmt.Sprintf("\nThe **%s** tab is filled in and updates after every join, leave or Cycle, and every %d minutes.",
 			SheetTabName(battle.ConfigName), int(sheetRefreshInterval.Minutes()))
 	} else {
 		msg += "\nNo Battle is running, so it will fill in when the next one starts."
