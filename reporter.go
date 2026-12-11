@@ -24,6 +24,10 @@ type Reporter struct {
 	// lastSheetWrite is when each clan's Roster Sheet was last written.
 	// Only the reporter loop touches it.
 	lastSheetWrite map[string]time.Time
+	// sheetPending marks clans whose roster changed since their Roster
+	// Sheet was last written, so a change isn't lost while the Battle is
+	// unknown or a write fails.
+	sheetPending map[string]bool
 }
 
 // sheetRefreshInterval is how often a Roster Sheet is rewritten when
@@ -40,6 +44,7 @@ func NewReporter(s *discordgo.Session, db *sql.DB, tracker *Tracker, sheets *She
 		cfg:            cfg,
 		stopCh:         make(chan struct{}),
 		lastSheetWrite: make(map[string]time.Time),
+		sheetPending:   make(map[string]bool),
 	}
 }
 
@@ -407,11 +412,14 @@ func equalsIgnoreCase(a, b string) bool {
 // otherwise at most every sheetRefreshInterval. It does nothing without a
 // linked sheet, a service account, or a known Battle to name the tab after.
 func (r *Reporter) refreshSheet(clan, battleID string, battleStart time.Time, changed bool) {
+	if changed {
+		r.sheetPending[clan] = true
+	}
 	if r.sheets == nil || battleID == "" {
 		return
 	}
 	now := time.Now()
-	if !changed && now.Sub(r.lastSheetWrite[clan]) < sheetRefreshInterval {
+	if !r.sheetPending[clan] && now.Sub(r.lastSheetWrite[clan]) < sheetRefreshInterval {
 		return
 	}
 	sheetID, err := r.roster.SheetID(clan)
@@ -431,4 +439,5 @@ func (r *Reporter) refreshSheet(clan, battleID string, battleStart time.Time, ch
 		return
 	}
 	r.lastSheetWrite[clan] = now
+	delete(r.sheetPending, clan)
 }
