@@ -93,6 +93,10 @@ type ClanListEntry struct {
 // Legacy /api/activeClanBattle response
 type ActiveBattleData struct {
 	ConfigName string `json:"configName"`
+	ConfigData struct {
+		StartTime  int64 `json:"StartTime"`  // Unix seconds; 0 if absent
+		FinishTime int64 `json:"FinishTime"` // Unix seconds; 0 if absent
+	} `json:"configData"`
 }
 
 // Roblox user resolution

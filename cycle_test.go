@@ -166,7 +166,7 @@ func TestASlotLeftHeldByANewcomerIsNotVacant(t *testing.T) {
 
 func holderOf(t *testing.T, r *Roster, label string, at time.Time) RosterHolder {
 	t.Helper()
-	slots, err := r.View("0fcl", at)
+	slots, err := r.View("0fcl", at, battleStart)
 	if err != nil {
 		t.Fatalf("view: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestTimeHeldResetsOnACycle(t *testing.T) {
 
 func slotNamed(t *testing.T, r *Roster, label string, at time.Time) RosterSlot {
 	t.Helper()
-	slots, err := r.View("0fcl", at)
+	slots, err := r.View("0fcl", at, battleStart)
 	if err != nil {
 		t.Fatalf("view: %v", err)
 	}
