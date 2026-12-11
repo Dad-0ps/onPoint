@@ -89,6 +89,7 @@ func migrate(db *sql.DB) error {
 			clan_name        TEXT PRIMARY KEY,
 			candidate_count  INTEGER NOT NULL
 		)`,
+		`ALTER TABLE roster_configs ADD COLUMN sheet_id TEXT NOT NULL DEFAULT ''`,
 
 		`CREATE TABLE IF NOT EXISTS player_names (
 			user_id      INTEGER PRIMARY KEY,
