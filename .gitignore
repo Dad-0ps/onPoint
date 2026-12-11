@@ -6,3 +6,7 @@ notbangbot
 *.db-shm
 *.db-info
 .turso-data/
+
+# Working notes and build outputs
+.scratch/
+*.exe
