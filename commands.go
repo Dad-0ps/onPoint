@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -170,8 +171,12 @@ func (b *Bot) buildMemberRows(clan *ClanData, clanName string) ([]MemberRow, err
 
 	// Find the active battle's contributions
 	activeBattle, err := FetchActiveBattle()
-	if err == nil && activeBattle != nil && activeBattle.ConfigName != "" {
-		if battle, ok := clan.Battles[activeBattle.ConfigName]; ok {
+	if err != nil {
+		activeBattle = nil
+	}
+	battleID, _ := ResolveBattle(b.cfg.BattleOverride, activeBattle, clan, time.Now())
+	if battleID != "" {
+		if battle, ok := clan.Battles[battleID]; ok {
 			for _, c := range battle.PointContributions {
 				contribMap[c.UserID] = c.Points
 			}

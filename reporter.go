@@ -28,6 +28,9 @@ type Reporter struct {
 	// Sheet was last written, so a change isn't lost while the Battle is
 	// unknown or a write fails.
 	sheetPending map[string]bool
+	// lastBattle is the Battle each clan was last read from, so a switch
+	// is logged once.
+	lastBattle map[string]string
 }
 
 // sheetRefreshInterval is how often a Roster Sheet is rewritten when
@@ -45,6 +48,7 @@ func NewReporter(s *discordgo.Session, db *sql.DB, tracker *Tracker, sheets *She
 		stopCh:         make(chan struct{}),
 		lastSheetWrite: make(map[string]time.Time),
 		sheetPending:   make(map[string]bool),
+		lastBattle:     make(map[string]string),
 	}
 }
 
@@ -90,22 +94,26 @@ func (r *Reporter) tick(lastReport map[string]time.Time) {
 
 	now := time.Now()
 
-	// Scores come from the active battle. If it is unknown (fetch failed or
-	// no battle running), members keep their last seen Score.
-	battleID := ""
+	// Scores come from the Battle ResolveBattle picks. If it is unknown
+	// (fetch failed or no battle running), members keep their last seen Score.
 	activeBattle, err := FetchActiveBattle()
 	if err != nil {
 		log.Printf("[reporter] fetch active battle: %v", err)
-	} else if activeBattle != nil {
-		battleID = activeBattle.ConfigName
+		activeBattle = nil
 	}
-	battleStart := BattleStart(activeBattle, now)
 
 	for _, cfg := range configs {
 		// One clan fetch per tick, shared by the roster and the report.
 		clan, err := FetchClan(cfg.ClanName)
 		if err != nil {
 			log.Printf("[reporter] fetch clan %s: %v", cfg.ClanName, err)
+		}
+
+		battleID, battleStart := ResolveBattle(r.cfg.BattleOverride, activeBattle, clan, now)
+		if battleID != r.lastBattle[cfg.ClanName] {
+			log.Printf("[reporter] %s: reading Battle %q (API active %q, BATTLE_ID %q)",
+				cfg.ClanName, battleID, activeBattleName(activeBattle), r.cfg.BattleOverride)
+			r.lastBattle[cfg.ClanName] = battleID
 		}
 
 		// Roster evaluated every tick regardless of pause state or member channel

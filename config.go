@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/joho/godotenv"
 )
@@ -16,6 +17,9 @@ type Config struct {
 	// GoogleServiceAccount is the service account key for Roster Sheets:
 	// a path to its JSON file or the JSON itself. Empty disables sheets.
 	GoogleServiceAccount string
+	// BattleOverride, when set, is the Battle every clan's Scores are read
+	// from, whatever the API says is active. Clear it once the API catches up.
+	BattleOverride string
 }
 
 func LoadConfig() (*Config, error) {
@@ -29,6 +33,7 @@ func LoadConfig() (*Config, error) {
 		DBPath:             envOrDefault("DB_PATH", "onpoint.db"),
 
 		GoogleServiceAccount: os.Getenv("GOOGLE_SERVICE_ACCOUNT_JSON"),
+		BattleOverride:       strings.TrimSpace(os.Getenv("BATTLE_ID")),
 	}
 
 	return cfg, nil
