@@ -39,6 +39,10 @@ type ClanData struct {
 	GoldMedals     int                     `json:"GoldMedals"`
 	SilverMedals   int                     `json:"SilverMedals"`
 	BronzeMedals   int                     `json:"BronzeMedals"`
+
+	// BattleOrder is the Battles' keys as the API lists them, oldest
+	// first. Set when decoding; see ClanData.UnmarshalJSON.
+	BattleOrder []string `json:"-"`
 }
 
 // AllMemberIDs returns all member user IDs including the owner.

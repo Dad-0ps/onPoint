@@ -8,7 +8,7 @@ Discord bot for PS99 clan battle point tracking, written in Go.
 go build && ./notbangbot
 ```
 
-Requires a `.env` file with `DISCORD_TOKEN` set (see `.env.example`). Optional: `DB_PATH` (SQLite file, default `onpoint.db`) and `GOOGLE_SERVICE_ACCOUNT_JSON` (a service account key file path or the JSON itself; turns Roster Sheets on).
+Requires a `.env` file with `DISCORD_TOKEN` set (see `.env.example`). Optional: `DB_PATH` (SQLite file, default `onpoint.db`), `GOOGLE_SERVICE_ACCOUNT_JSON` (a service account key file path or the JSON itself; turns Roster Sheets on) and `BATTLE_ID` (forces the Battle Scores are read from; see API data model).
 
 ## Tests
 
@@ -25,6 +25,7 @@ Single-binary Go app, no external services beyond the APIs it calls. Persistence
 - `main.go` — Entry point, Discord connection, signal handling
 - `config.go` — Loads `.env` via godotenv
 - `db.go` — SQLite connection, schema migrations, CRUD for clan configs and rank tracking
+- `battle.go` — Picks the Battle Scores are read from (BATTLE_ID override, API active battle, newest-battle fallback)
 - `api.go` — PS99 legacy API client + Roblox display name resolution (batched, concurrent) + avatar headshots
 - `commands.go` — Parses `!`/`!!` prefix commands, dispatches to handlers
 - `formatter.go` — Table formatting: wide (`!`) for desktop, compact (`!!`) for mobile
@@ -50,7 +51,7 @@ Single-binary Go app, no external services beyond the APIs it calls. Persistence
 
 ## API data model
 
-Battle contributions live at `clan.Battles[battleId].PointContributions` in the legacy `/api/clan/{name}` response — NOT in `Contribution.Battle` (which the API docs example shows but is empty during live battles). The bot fetches the active battle ID from `/api/activeClanBattle` to index into the correct battle.
+Battle contributions live at `clan.Battles[battleId].PointContributions` in the legacy `/api/clan/{name}` response — NOT in `Contribution.Battle` (which the API docs example shows but is empty during live battles). The bot fetches the active battle ID from `/api/activeClanBattle` to index into the correct battle. `/api/activeClanBattle` can lag a new battle, so `ResolveBattle` (`battle.go`) falls back to the clan's newest battle when the API's active one has finished and the clan has played a newer one; battle order comes from the key order of `Battles` in the response, recorded as `ClanData.BattleOrder`. `BATTLE_ID` overrides both.
 
 ## Rate limits
 
