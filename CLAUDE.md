@@ -8,7 +8,7 @@ Discord bot for PS99 clan battle point tracking, written in Go.
 go build && ./notbangbot
 ```
 
-Requires a `.env` file with `DISCORD_TOKEN` set (see `.env.example`). Optional: `DB_PATH` (SQLite file, default `onpoint.db`), `GOOGLE_SERVICE_ACCOUNT_JSON` (a service account key file path or the JSON itself; turns Roster Sheets on) and `BATTLE_ID` (forces the Battle Scores are read from; see API data model).
+Requires a `.env` file with `DISCORD_TOKEN` set (see `.env.example`). Optional: `DB_PATH` (SQLite file, default `onpoint.db`), `GOOGLE_SERVICE_ACCOUNT_JSON` (a service account key file path or the JSON itself; turns Roster Sheets on) and `BATTLE_ID` (forces the Battle every clan's Scores are read from, unless the clan has a `/track battle` setting; see API data model).
 
 ## Tests
 
@@ -25,7 +25,7 @@ Single-binary Go app, no external services beyond the APIs it calls. Persistence
 - `main.go` — Entry point, Discord connection, signal handling
 - `config.go` — Loads `.env` via godotenv
 - `db.go` — SQLite connection, schema migrations, CRUD for clan configs and rank tracking
-- `battle.go` — Picks the Battle Scores are read from (BATTLE_ID override, API active battle, newest-battle fallback)
+- `battle.go` — Picks the Battle Scores are read from (`/track battle` or BATTLE_ID override, API active battle, newest-battle fallback)
 - `api.go` — PS99 legacy API client + Roblox display name resolution (batched, concurrent) + avatar headshots
 - `commands.go` — Parses `!`/`!!` prefix commands, dispatches to handlers
 - `formatter.go` — Table formatting: wide (`!`) for desktop, compact (`!!`) for mobile
@@ -51,7 +51,7 @@ Single-binary Go app, no external services beyond the APIs it calls. Persistence
 
 ## API data model
 
-Battle contributions live at `clan.Battles[battleId].PointContributions` in the legacy `/api/clan/{name}` response — NOT in `Contribution.Battle` (which the API docs example shows but is empty during live battles). The bot fetches the active battle ID from `/api/activeClanBattle` to index into the correct battle. `/api/activeClanBattle` can lag a new battle, so `ResolveBattle` (`battle.go`) falls back to the clan's newest battle when the API's active one has finished and the clan has played a newer one; battle order comes from the key order of `Battles` in the response, recorded as `ClanData.BattleOrder`. `BATTLE_ID` overrides both.
+Battle contributions live at `clan.Battles[battleId].PointContributions` in the legacy `/api/clan/{name}` response — NOT in `Contribution.Battle` (which the API docs example shows but is empty during live battles). The bot fetches the active battle ID from `/api/activeClanBattle` to index into the correct battle. `/api/activeClanBattle` can lag a new battle, so `ResolveBattle` (`battle.go`) falls back to the clan's newest battle when the API's active one has finished and the clan has played a newer one; battle order comes from the key order of `Battles` in the response, recorded as `ClanData.BattleOrder`. A clan's `/track battle` setting overrides both, and `BATTLE_ID` applies to clans without one.
 
 ## Rate limits
 
@@ -64,7 +64,7 @@ Local SQLite file at `DB_PATH` (WAL mode). Migrations run on start in `db.go`; `
 
 Tables:
 - `snapshots(clan, user_id, points, ts)` — PPM tracking, pruned to 24 hours
-- `clan_configs(clan_name, report_channel, rank_channel, member_channel, report_interval, reports_enabled)` — per-clan tracking config
+- `clan_configs(clan_name, report_channel, rank_channel, member_channel, report_interval, reports_enabled, battle_override)` — per-clan tracking config
 - `player_names(user_id, display_name, updated_at)` — Roblox display name cache
 - `clan_members(clan_name, user_id, last_score, first_seen)` — last known member list for join/leave detection, with each member's last seen Score
 - `slots(slot_id, clan_name, label)` and `slot_partners(clan_name, slot_id, user_id)` — registered Slots and their Slot Partners
@@ -82,7 +82,8 @@ Generated with `fogleman/gg`. Requires a system font — uses `/System/Library/F
 - `/track remove <clan>` — Stop tracking (removes config entirely)
 - `/track pause <clan>` — Pause battle reports and rank alerts (member tracking continues)
 - `/track resume <clan>` — Resume battle reports and rank alerts
-- `/track list` — Show all tracked clans and active/paused status
+- `/track battle <clan> [battle]` — Set the Battle a clan is read from; no `battle` clears it (Manage Server only)
+- `/track list` — Show all tracked clans, active/paused status and any Battle override
 - `/slot add|partner-add|partner-remove|rename|remove` — Register and edit Slots (Manage Server only)
 - `/slot candidates <clan> <n>` — Set how many Cycle Candidates the clan flags (1–100, default 10)
 - `/slot sheet <clan> <url>` — Link a Roster Sheet; writes the current Battle's tab first and refuses a sheet OnPoint can't edit

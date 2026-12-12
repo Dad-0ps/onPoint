@@ -9,7 +9,7 @@ import (
 
 // ResolveBattle picks the Battle a clan's Scores are read from.
 //
-//   - override (the BATTLE_ID setting) wins when set.
+//   - override (see BattleOverride) wins when set.
 //   - Otherwise the API's active Battle, while it hasn't finished.
 //   - When the API's active Battle has finished and the clan has played a
 //     newer one, the newest Battle on the clan. This covers the API's
@@ -37,6 +37,15 @@ func ResolveBattle(override string, active *ActiveBattleData, clan *ClanData, no
 		return battleID, BattleStart(active, now)
 	}
 	return battleID, mostRecentSaturday(now)
+}
+
+// BattleOverride is the override ResolveBattle takes: the clan's own
+// /track battle setting, else the BATTLE_ID setting for every clan.
+func BattleOverride(clanOverride, envOverride string) string {
+	if clanOverride != "" {
+		return clanOverride
+	}
+	return envOverride
 }
 
 func activeBattleName(active *ActiveBattleData) string {

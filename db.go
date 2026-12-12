@@ -47,6 +47,7 @@ func migrate(db *sql.DB) error {
 
 		`ALTER TABLE clan_configs ADD COLUMN member_channel TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE clan_configs ADD COLUMN reports_enabled INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE clan_configs ADD COLUMN battle_override TEXT NOT NULL DEFAULT ''`,
 
 		`CREATE TABLE IF NOT EXISTS clan_members (
 			clan_name   TEXT NOT NULL,
@@ -125,10 +126,13 @@ type ClanConfig struct {
 	MemberChannel  string
 	ReportInterval int
 	ReportsEnabled bool
+	// BattleOverride, set with /track battle, is the Battle this clan's
+	// Scores are read from whatever the API says; "" when unset.
+	BattleOverride string
 }
 
 func GetClanConfigs(db *sql.DB) ([]ClanConfig, error) {
-	rows, err := db.Query("SELECT clan_name, report_channel, rank_channel, member_channel, report_interval, reports_enabled FROM clan_configs")
+	rows, err := db.Query("SELECT clan_name, report_channel, rank_channel, member_channel, report_interval, reports_enabled, battle_override FROM clan_configs")
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +142,7 @@ func GetClanConfigs(db *sql.DB) ([]ClanConfig, error) {
 	for rows.Next() {
 		var c ClanConfig
 		var enabled int
-		if err := rows.Scan(&c.ClanName, &c.ReportChannel, &c.RankChannel, &c.MemberChannel, &c.ReportInterval, &enabled); err != nil {
+		if err := rows.Scan(&c.ClanName, &c.ReportChannel, &c.RankChannel, &c.MemberChannel, &c.ReportInterval, &enabled, &c.BattleOverride); err != nil {
 			return nil, err
 		}
 		c.ReportsEnabled = enabled != 0
@@ -180,6 +184,31 @@ func SetReportsEnabled(db *sql.DB, clanName string, enabled bool) error {
 		return fmt.Errorf("clan %q is not tracked", clanName)
 	}
 	return nil
+}
+
+// SetBattleOverride sets the Battle a tracked clan's Scores are read from;
+// "" clears it.
+func SetBattleOverride(db *sql.DB, clanName, battleID string) error {
+	res, err := db.Exec("UPDATE clan_configs SET battle_override = ? WHERE clan_name = ?", battleID, clanName)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return fmt.Errorf("clan %q is not tracked", clanName)
+	}
+	return nil
+}
+
+// GetBattleOverride is a clan's /track battle override, "" when unset or
+// the clan isn't tracked.
+func GetBattleOverride(db *sql.DB, clanName string) (string, error) {
+	var battleID string
+	err := db.QueryRow("SELECT battle_override FROM clan_configs WHERE clan_name = ?", clanName).Scan(&battleID)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return battleID, err
 }
 
 func DeleteClanConfig(db *sql.DB, clanName string) error {
