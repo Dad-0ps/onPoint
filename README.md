@@ -21,6 +21,7 @@ Discord bot for tracking Pet Simulator 99 clan battle points per member.
 - **`/track remove <clan>`** — Stop tracking a clan entirely (removes all config).
 - **`/track pause <clan>`** — Pause battle reports and rank alerts (member tracking continues).
 - **`/track resume <clan>`** — Resume battle reports and rank alerts.
+- **`/track battle <clan> [battle]`** — Read the clan's Scores from a named Battle (e.g. `ChristmasRngBattle2026`) when the PS99 API is stuck on an old one. Leave `battle` out to clear it and follow the API again. Needs Manage Server.
 - **`/track list`** — Show all tracked clans, their settings, and active/paused status.
 - **`/slot add|partner-add|partner-remove|rename|remove`** — Register and edit Slots and their Slot Partners (Manage Server only).
 - **`/slot candidates <clan> <n>`** — Set how many Cycle Candidates the clan flags from day 3 of a Battle (1–100, default 10).

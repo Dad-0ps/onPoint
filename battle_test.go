@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -113,5 +114,72 @@ func TestDecodingAClanWithoutBattles(t *testing.T) {
 	}
 	if c.Name != "0FCL" || c.Battles != nil || c.BattleOrder != nil {
 		t.Fatalf("decoded clan = %+v", c)
+	}
+}
+
+func TestAClansOwnOverrideWinsOverBattleID(t *testing.T) {
+	if got := BattleOverride("ClanBattle", "EnvBattle"); got != "ClanBattle" {
+		t.Fatalf("override = %q", got)
+	}
+	if got := BattleOverride("", "EnvBattle"); got != "EnvBattle" {
+		t.Fatalf("override = %q", got)
+	}
+}
+
+func TestTrackBattleStoresAndClearsAClansOverride(t *testing.T) {
+	db := newTestRoster(t).db
+	if err := UpsertClanConfig(db, ClanConfig{ClanName: "0fcl", ReportInterval: 30, ReportsEnabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetBattleOverride(db, "0fcl", "ChristmasRngBattle2026"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := GetBattleOverride(db, "0fcl"); got != "ChristmasRngBattle2026" {
+		t.Fatalf("override = %q", got)
+	}
+
+	// Re-adding the clan with /track add keeps its override.
+	if err := UpsertClanConfig(db, ClanConfig{ClanName: "0fcl", ReportInterval: 15, ReportsEnabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	configs, err := GetClanConfigs(db)
+	if err != nil || len(configs) != 1 || configs[0].BattleOverride != "ChristmasRngBattle2026" {
+		t.Fatalf("configs = %+v, err %v", configs, err)
+	}
+
+	if err := SetBattleOverride(db, "0fcl", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := GetBattleOverride(db, "0fcl"); got != "" {
+		t.Fatalf("override after clear = %q", got)
+	}
+}
+
+func TestTrackBattleRefusesAnUntrackedClan(t *testing.T) {
+	db := newTestRoster(t).db
+	if err := SetBattleOverride(db, "nobody", "X"); err == nil {
+		t.Fatal("want an error for an untracked clan")
+	}
+	if got, err := GetBattleOverride(db, "nobody"); got != "" || err != nil {
+		t.Fatalf("override = %q, err %v", got, err)
+	}
+}
+
+func TestTrackBattleWarnsAboutABattleTheClanHasNoScoresIn(t *testing.T) {
+	clan := clanWithBattles("ZeusBullBattle2026", "ChristmasRngBattle2026")
+	msg := trackBattleReply("0fcl", "ChristmasRngBatle2026", clan, zeusBull(), afterZeus)
+	if !strings.Contains(msg, "no Scores") || !strings.Contains(msg, "ChristmasRngBattle2026") {
+		t.Fatalf("reply = %q", msg)
+	}
+	if msg := trackBattleReply("0fcl", "ChristmasRngBattle2026", clan, zeusBull(), afterZeus); strings.Contains(msg, "no Scores") {
+		t.Fatalf("reply = %q", msg)
+	}
+}
+
+func TestClearingTheOverrideSaysWhichBattleTheClanFollows(t *testing.T) {
+	clan := clanWithBattles("ZeusBullBattle2026", "ChristmasRngBattle2026")
+	msg := trackBattleReply("0fcl", "", clan, zeusBull(), afterZeus)
+	if !strings.Contains(msg, "Cleared") || !strings.Contains(msg, "ChristmasRngBattle2026") {
+		t.Fatalf("reply = %q", msg)
 	}
 }

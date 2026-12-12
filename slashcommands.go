@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -36,6 +37,8 @@ func RegisterSlashCommands(s *discordgo.Session, db *sql.DB) {
 			handleTrackPauseResume(s, i, sub, db, false)
 		case "resume":
 			handleTrackPauseResume(s, i, sub, db, true)
+		case "battle":
+			handleTrackBattle(s, i, sub, db)
 		}
 	})
 
@@ -122,6 +125,25 @@ func RegisterSlashCommands(s *discordgo.Session, db *sql.DB) {
 							Description: "Clan name to resume reports for",
 							Type:        discordgo.ApplicationCommandOptionString,
 							Required:    true,
+						},
+					},
+				},
+				{
+					Name:        "battle",
+					Description: "Set the Battle a clan is read from, or leave battle out to follow the API again",
+					Type:        discordgo.ApplicationCommandOptionSubCommand,
+					Options: []*discordgo.ApplicationCommandOption{
+						{
+							Name:        "clan",
+							Description: "Clan name (e.g. 0fcl)",
+							Type:        discordgo.ApplicationCommandOptionString,
+							Required:    true,
+						},
+						{
+							Name:        "battle",
+							Description: "Battle ID (e.g. ChristmasRngBattle2026); leave out to clear",
+							Type:        discordgo.ApplicationCommandOptionString,
+							Required:    false,
 						},
 					},
 				},
@@ -343,6 +365,9 @@ func handleTrackList(s *discordgo.Session, i *discordgo.InteractionCreate, db *s
 		}
 		line := fmt.Sprintf("**%s** [%s] — reports every %d min to <#%s>, rank alerts to <#%s>",
 			c.ClanName, status, c.ReportInterval, c.ReportChannel, c.RankChannel)
+		if c.BattleOverride != "" {
+			line += fmt.Sprintf(", Battle set to `%s`", c.BattleOverride)
+		}
 		if c.MemberChannel != "" {
 			line += fmt.Sprintf(", member alerts to <#%s>", c.MemberChannel)
 		}
@@ -375,6 +400,71 @@ func handleTrackPauseResume(s *discordgo.Session, i *discordgo.InteractionCreate
 	} else {
 		respond(s, i, fmt.Sprintf("Paused battle reports for **%s**. Member tracking continues.", clan))
 	}
+}
+
+// handleTrackBattle sets or clears a clan's Battle override. Manage Server
+// only, like /slot: it changes what every report and sheet shows.
+func handleTrackBattle(s *discordgo.Session, i *discordgo.InteractionCreate, sub *discordgo.ApplicationCommandInteractionDataOption, db *sql.DB) {
+	if i.Member == nil || i.Member.Permissions&discordgo.PermissionManageGuild == 0 {
+		respond(s, i, "You need Manage Server to change the Battle.")
+		return
+	}
+	clan, battleID := "", ""
+	for _, o := range sub.Options {
+		switch o.Name {
+		case "clan":
+			clan = strings.ToLower(strings.TrimSpace(o.StringValue()))
+		case "battle":
+			battleID = strings.TrimSpace(o.StringValue())
+		}
+	}
+	if clan == "" {
+		respond(s, i, "Clan name is required.")
+		return
+	}
+
+	// The API calls below can take longer than Discord's 3 seconds.
+	s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
+	})
+	followup := func(msg string) {
+		s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{Content: msg})
+	}
+
+	if err := SetBattleOverride(db, clan, battleID); err != nil {
+		followup(fmt.Sprintf("Error: %v", err))
+		return
+	}
+
+	clanData, _ := FetchClan(clan)
+	active, err := FetchActiveBattle()
+	if err != nil {
+		active = nil
+	}
+	followup(trackBattleReply(clan, battleID, clanData, active, time.Now()))
+}
+
+// trackBattleReply says what /track battle changed and which Battle the
+// clan is read from now.
+func trackBattleReply(clan, battleID string, clanData *ClanData, active *ActiveBattleData, now time.Time) string {
+	if battleID == "" {
+		resolved, _ := ResolveBattle("", active, clanData, now)
+		if resolved == "" {
+			return fmt.Sprintf("Cleared the Battle override for **%s**. The API has no active Battle right now.", clan)
+		}
+		return fmt.Sprintf("Cleared the Battle override for **%s**. Following the API again: reading **%s**.", clan, resolved)
+	}
+	msg := fmt.Sprintf("**%s** now reads **%s** until you run `/track battle %s` with no battle.", clan, battleID, clan)
+	if clanData != nil {
+		if _, ok := clanData.Battles[battleID]; !ok {
+			msg += fmt.Sprintf("\n⚠️ %s has no Scores in a Battle named `%s` yet. Check the spelling", clan, battleID)
+			if n := len(clanData.BattleOrder); n > 0 {
+				msg += fmt.Sprintf("; its newest Battle is `%s`", clanData.BattleOrder[n-1])
+			}
+			msg += "."
+		}
+	}
+	return msg
 }
 
 func handleReconcile(s *discordgo.Session, i *discordgo.InteractionCreate, db *sql.DB) {

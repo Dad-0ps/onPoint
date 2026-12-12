@@ -174,7 +174,11 @@ func (b *Bot) buildMemberRows(clan *ClanData, clanName string) ([]MemberRow, err
 	if err != nil {
 		activeBattle = nil
 	}
-	battleID, _ := ResolveBattle(b.cfg.BattleOverride, activeBattle, clan, time.Now())
+	clanOverride, err := GetBattleOverride(b.db, strings.ToLower(clanName))
+	if err != nil {
+		clanOverride = ""
+	}
+	battleID, _ := ResolveBattle(BattleOverride(clanOverride, b.cfg.BattleOverride), activeBattle, clan, time.Now())
 	if battleID != "" {
 		if battle, ok := clan.Battles[battleID]; ok {
 			for _, c := range battle.PointContributions {

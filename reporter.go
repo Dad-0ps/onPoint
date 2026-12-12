@@ -109,10 +109,11 @@ func (r *Reporter) tick(lastReport map[string]time.Time) {
 			log.Printf("[reporter] fetch clan %s: %v", cfg.ClanName, err)
 		}
 
-		battleID, battleStart := ResolveBattle(r.cfg.BattleOverride, activeBattle, clan, now)
+		override := BattleOverride(cfg.BattleOverride, r.cfg.BattleOverride)
+		battleID, battleStart := ResolveBattle(override, activeBattle, clan, now)
 		if battleID != r.lastBattle[cfg.ClanName] {
-			log.Printf("[reporter] %s: reading Battle %q (API active %q, BATTLE_ID %q)",
-				cfg.ClanName, battleID, activeBattleName(activeBattle), r.cfg.BattleOverride)
+			log.Printf("[reporter] %s: reading Battle %q (API active %q, /track battle %q, BATTLE_ID %q)",
+				cfg.ClanName, battleID, activeBattleName(activeBattle), cfg.BattleOverride, r.cfg.BattleOverride)
 			r.lastBattle[cfg.ClanName] = battleID
 		}
 
